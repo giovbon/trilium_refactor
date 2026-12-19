@@ -76,6 +76,13 @@ func Open(path string) (*Store, error) {
 		}
 	}
 
+	// Older Go-created databases may contain duplicate entity_changes rows while
+	// the schema had no unique (entityName, entityId) index. Deduplicate before
+	// applying the original Trilium schema with its unique index.
+	_, _ = db.Exec(`DELETE FROM entity_changes WHERE id NOT IN (
+		SELECT MAX(id) FROM entity_changes GROUP BY entityName, entityId
+	)`)
+
 	if _, err := db.Exec(schemaSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)

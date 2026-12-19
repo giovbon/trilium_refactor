@@ -1,0 +1,34 @@
+{
+  "name": "@triliumnext/share-theme",
+  "version": "1.0.3",
+  "description": "Default theme for shared notes and static HTML exports",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "exports": {
+    "./templates/*": "./src/templates/*",
+    "./model/*": "./src/model/*.ts"
+  },
+  "author": "Elian Doran <contact@eliandoran.me>",
+  "contributors": [
+    "Zerebos <me@zerebos.com>"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@triliumnext/commons": "workspace:*",
+    "fuse.js": "7.5.0",
+    "katex": "0.19.1",
+    "mermaid": "12.4.1"
+  },
+  "devDependencies": {
+    "@triliumnext/ckeditor5": "workspace:*",
+    "@triliumnext/client": "workspace:*",
+    "@triliumnext/codemirror": "workspace:*",
+    "@types/ejs": "3.1.5",
+    "ejs": "7.0.2",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

@@ -220,6 +220,9 @@ func (c *treeCollector) build(includeRootVirtualBranch bool) (*TreeResponse, err
 		return a.BranchID < b.BranchID
 	})
 	for _, id := range branchIDs {
+		if id == "none_root" && includeRootVirtualBranch {
+			continue
+		}
 		branch, err := c.q.GetBranch(c.ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			continue

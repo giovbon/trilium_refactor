@@ -1,0 +1,9 @@
+.bulk-actions-dialog {
+    .tn-card {
+        margin-bottom: 16px;
+    }
+
+    .tn-card:last-child {
+        margin-bottom: 0;
+    }
+}

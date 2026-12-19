@@ -12,21 +12,26 @@ import (
 
 // Config holds the settings of one backend process.
 type Config struct {
-	Addr            string
-	DataDir         string
-	DBPath          string
-	InstanceName    string
-	InstanceID      string
-	ComponentID     string
-	CORSOrigins     []string
-	DisableCSRF     bool
-	SessionTTL      time.Duration
-	RememberTTL     time.Duration
-	AppVersion      string
-	BuildDate       string
-	BuildRevision   string
-	AllowSetup      bool
-	LogLevel        string
+	Addr               string
+	DataDir            string
+	DBPath             string
+	InstanceName       string
+	InstanceID         string
+	ComponentID        string
+	CORSOrigins        []string
+	DisableCSRF        bool
+	SessionTTL         time.Duration
+	RememberTTL        time.Duration
+	AppVersion         string
+	BuildDate          string
+	BuildRevision      string
+	AllowSetup         bool
+	LogLevel           string
+	FrontendDir        string
+	LegacyBackendURL   string
+	LegacyBackendToken string
+	LegacyAutostart    bool
+	LegacyEntrypoint   string
 }
 
 // Version constants reported by /api/app-info and /bootstrap. They can be
@@ -62,6 +67,11 @@ func Default() Config {
 	cfg.InstanceID = envOr("TRILIUM_GO_INSTANCE_ID", cfg.InstanceID)
 	cfg.ComponentID = envOr("TRILIUM_GO_COMPONENT_ID", cfg.ComponentID)
 	cfg.LogLevel = envOr("TRILIUM_GO_LOG_LEVEL", cfg.LogLevel)
+	cfg.FrontendDir = envOr("TRILIUM_GO_FRONTEND_DIR", defaultFrontendDir(wd))
+	cfg.LegacyBackendURL = envOr("TRILIUM_GO_LEGACY_URL", "http://127.0.0.1:18089")
+	cfg.LegacyBackendToken = envOr("TRILIUM_GO_LEGACY_TOKEN", "trilium-go-local-bridge")
+	cfg.LegacyAutostart = envBool("TRILIUM_GO_LEGACY_AUTOSTART", true)
+	cfg.LegacyEntrypoint = envOr("TRILIUM_GO_LEGACY_ENTRYPOINT", defaultLegacyEntrypoint(wd))
 	cfg.DisableCSRF = envBool("TRILIUM_GO_DISABLE_CSRF", false)
 	cfg.AllowSetup = envBool("TRILIUM_GO_ALLOW_SETUP", true)
 
@@ -90,6 +100,40 @@ func Default() Config {
 // Platform reports the operating system name in the shape the client expects.
 func (c Config) Platform() string {
 	return runtime.GOOS
+}
+
+func defaultFrontendDir(wd string) string {
+	candidates := []string{
+		filepath.Join(wd, "frontend", "dist"),
+		filepath.Join(wd, "..", "frontend", "dist"),
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			abs, err := filepath.Abs(candidate)
+			if err == nil {
+				return abs
+			}
+			return candidate
+		}
+	}
+	return ""
+}
+
+func defaultLegacyEntrypoint(wd string) string {
+	candidates := []string{
+		filepath.Join(wd, "legacy-backend", "apps", "server", "src", "bridge_main.ts"),
+		filepath.Join(wd, "..", "legacy-backend", "apps", "server", "src", "bridge_main.ts"),
+	}
+	for _, candidate := range candidates {
+		if _, err := os.Stat(candidate); err == nil {
+			abs, err := filepath.Abs(candidate)
+			if err == nil {
+				return abs
+			}
+			return candidate
+		}
+	}
+	return ""
 }
 
 func envOr(name, fallback string) string {

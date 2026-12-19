@@ -1,0 +1,15 @@
+.git
+.gitignore
+Trilium
+node_modules
+**/node_modules
+frontend/dist
+.cache
+.run
+data
+backend/data
+*.log
+*.tmp
+Dockerfile
+docker-compose.yml
+refactor.md

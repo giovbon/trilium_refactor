@@ -1,0 +1,22 @@
+.reminder-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+
+    > .admonition {
+        margin: 0;
+    }
+
+    .reminder-form-custom {
+        display: flex;
+        gap: 4px;
+
+        > .reminder-duration-amount {
+            flex: 0 0 5em;
+        }
+
+        > .reminder-duration-unit {
+            width: auto;
+        }
+    }
+}

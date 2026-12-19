@@ -1,0 +1,35 @@
+@keyframes left-pane-toggle-button-expand {
+    from {
+        rotate: 0deg;
+    } to {
+        rotate: 180deg;
+    }
+}
+
+@keyframes left-pane-toggle-button-collapse {
+    from {
+        rotate: 180deg;
+    } to {
+        rotate: 360deg;
+    }
+}
+
+#launcher-pane .left-pane-toggle-button::before {
+    display: block;
+}
+
+#launcher-pane .left-pane-toggle-button.action-collapse::before {
+    rotate: 360deg;
+}
+
+#launcher-pane .left-pane-toggle-button.action-expand::before {
+    rotate: 180deg;
+}
+
+#launcher-pane .left-pane-toggle-button.animated.action-collapse::before {
+    animation: left-pane-toggle-button-collapse 600ms ease-in-out;
+}
+
+#launcher-pane .left-pane-toggle-button.animated.action-expand::before {
+    animation: left-pane-toggle-button-expand 600ms ease-in-out;
+}

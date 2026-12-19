@@ -1,0 +1,25 @@
+{
+  "extends": "../legacy-backend/tsconfig.base.json",
+  "files": [],
+  "include": [],
+  "references": [
+    {
+      "path": "../legacy-backend/packages/highlightjs"
+    },
+    {
+      "path": "../legacy-backend/packages/commons"
+    },
+    {
+      "path": "../legacy-backend/packages/codemirror"
+    },
+    {
+      "path": "../legacy-backend/packages/ckeditor5"
+    },
+    {
+      "path": "./tsconfig.app.json"
+    },
+    {
+      "path": "./tsconfig.spec.json"
+    }
+  ]
+}

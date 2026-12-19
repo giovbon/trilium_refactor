@@ -1,0 +1,24 @@
+services:
+  trilium:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: trilium-go-refactor:local
+    container_name: trilium-go-refactor
+    ports:
+      - "${TRILIUM_PORT:-8080}:8080"
+    environment:
+      TRILIUM_GO_ADDR: ":8080"
+      TRILIUM_GO_DATA_DIR: "/app/data"
+      TRILIUM_GO_DB_PATH: "/app/data/trilium.db"
+      TRILIUM_GO_FRONTEND_DIR: "/app/frontend/dist"
+      TRILIUM_GO_LEGACY_URL: "http://127.0.0.1:18089"
+      TRILIUM_GO_LEGACY_AUTOSTART: "true"
+      TRILIUM_GO_LEGACY_ENTRYPOINT: "/app/legacy-backend/apps/server/src/bridge_main.ts"
+      TRILIUM_GO_LEGACY_TOKEN: "${TRILIUM_GO_LEGACY_TOKEN:-trilium-go-local-bridge}"
+    volumes:
+      - trilium-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  trilium-data:

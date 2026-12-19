@@ -1,0 +1,183 @@
+/** Reduce the z-index of modals so that ckeditor popups are properly shown on top of it. */
+body.popup-editor-open:not(.popup-editor-stacked) > .modal-backdrop { z-index: 998; }
+body.popup-editor-open:not(.popup-editor-stacked) .popup-editor-dialog { z-index: 999; }
+body.popup-editor-open:not(.popup-editor-stacked) .ck-clipboard-drop-target-line { z-index: 1000; }
+
+/** When stacked on top of another Bootstrap modal (e.g. opened from a dialog's help button),
+    raise the popup and its own backdrop above the underlying modal (Bootstrap defaults are
+    backdrop 1050, dialog 1055 — no native stacking increment). */
+body.popup-editor-stacked .popup-editor-dialog { z-index: 1100; }
+body.popup-editor-stacked .ck-clipboard-drop-target-line { z-index: 1101; }
+.modal-backdrop.popup-editor-backdrop { z-index: 1099; }
+
+body.popup-editor-open .ck.ck-dialog-overlay.ck-dialog-behind-popup-editor { z-index: 997; }
+
+:is(body.desktop, body.mobile.tablet) .modal.popup-editor-dialog .modal-dialog {
+    max-width: 75vw;
+}
+
+body.desktop .modal.popup-editor-dialog .modal-dialog {
+    border-bottom-left-radius: var(--bs-modal-border-radius);
+    border-bottom-right-radius: var(--bs-modal-border-radius);
+}
+
+body.desktop .modal.popup-editor-dialog .modal-dialog .modal-content {
+    border-radius: var(--bs-modal-border-radius);
+    overflow: hidden;
+}
+
+body.mobile .modal.popup-editor-dialog .modal-dialog {
+    max-height: var(--tn-modal-max-height);
+    height: 100%;
+}
+
+/* Bootstrap caps every `.modal-dialog` at 500px from 576px up; on a phone the quick editor is a
+   sheet, which takes the whole width. */
+@media (max-width: 743px), (max-device-width: 599px), (max-device-height: 599px) {
+    body.mobile .modal.popup-editor-dialog .modal-dialog {
+        max-width: none;
+    }
+}
+
+.modal.popup-editor-dialog .modal-content {
+    transition: background-color 250ms ease-in;
+}
+
+.modal.popup-editor-dialog .modal-header .modal-title {
+    font-size: 1.1em;
+}
+
+.modal.popup-editor-dialog .modal-header .popup-editor-back {
+    margin-inline: 0 8px;
+}
+
+/* Pinned to the foot of the dialog rather than following the content, which has no room set
+   aside for it. Anchored to `.modal-content`, which Bootstrap positions. */
+.modal.popup-editor-dialog .note-type-switcher {
+    position: absolute;
+    inset-block: auto 12px;
+    inset-inline: 12px;
+}
+
+.modal.popup-editor-dialog .modal-header .title-row.attachment-title-row {
+    gap: 8px;
+
+    .attachment-title {
+        overflow: hidden;
+        font-size: 1em;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+.modal.popup-editor-dialog .modal-body {
+    padding: 0;
+    height: 75vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.modal.popup-editor-dialog .popup-editor-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+}
+
+body.mobile .modal.popup-editor-dialog .popup-editor-scroll {
+    --scroll-fade-top: 16px;
+    padding-top: var(--scroll-fade-top);
+}
+
+.modal.popup-editor-dialog .classic-toolbar-outer-container.visible {
+    --mobile-toolbar-backdrop: var(--modal-background-color);
+    background-color: transparent;
+}
+
+.modal.popup-editor-dialog div.promoted-attributes-container {
+    margin-block: 0;
+}
+
+body.desktop .modal.popup-editor-dialog .classic-toolbar-widget {
+    position: sticky;
+    margin-inline: 8px;
+    top: 0;
+    inset-inline-start: 0;
+    inset-inline-end: 0;
+    background: var(--modal-background-color);
+    z-index: 998;
+    align-items: flex-start;
+}
+
+body.desktop .modal.popup-editor-dialog .has-scroll-rail .classic-toolbar-widget {
+    margin-inline-end: var(--scroll-rail-width);
+}
+
+body.mobile .modal.popup-editor-dialog .modal-content:has(.classic-toolbar-outer-container.visible) .note-type-switcher {
+    inset-block-end: calc(12px + var(--mobile-toolbar-height) + 2 * var(--mobile-toolbar-gap));
+}
+
+body.mobile .modal.popup-editor-dialog .modal-body {
+    height: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+@media (max-width: 743px), (max-device-width: 599px), (max-device-height: 599px) {
+    body.mobile:not(.keyboard-panel-open) .modal.popup-editor-dialog {
+        --mobile-toolbar-clearance: calc(var(--mobile-toolbar-height) + 2 * var(--mobile-toolbar-gap) + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+    }
+
+    body.mobile:not(.keyboard-panel-open) .modal.popup-editor-dialog .classic-toolbar-island {
+        bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom));
+    }
+
+    body.mobile .modal.popup-editor-dialog .modal-content:has(.classic-toolbar-outer-container.visible) .note-type-switcher {
+        inset-block-end: calc(12px + var(--mobile-toolbar-height) + 2 * var(--mobile-toolbar-gap) + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+    }
+}
+
+.modal.popup-editor-dialog .note-detail {
+    width: 100%;
+}
+
+.modal.popup-editor-dialog .note-detail.full-height {
+    flex-grow: 0;
+    height: 100%;
+}
+
+.modal.popup-editor-dialog .note-detail-editable-text-editor {
+    margin: 0 28px;
+    overflow: visible; /* Allow selection rectangle to go outside of the editor area */
+}
+
+body.mobile .modal.popup-editor-dialog .note-detail-editable-text-editor {
+    margin-inline: 8px;
+}
+
+.modal.popup-editor-dialog .note-detail-file {
+    padding: 0;
+}
+
+.modal.popup-editor-dialog .note-detail-readonly-text {
+    padding: 1em;
+}
+
+.modal.popup-editor-dialog .note-detail-code-editor {
+    padding: 0;
+
+    & .cm-editor {
+        margin: 0;
+        border-radius: 0;
+    }
+}
+
+.modal.popup-editor-dialog .note-list-widget {
+    --content-margin-inline: 12px;
+
+    &:not(.full-height) .note-list-wrapper {
+        margin-inline: var(--content-margin-inline);
+    }
+}

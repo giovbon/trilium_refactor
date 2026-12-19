@@ -1,0 +1,183 @@
+import { becca, cls, search as searchService } from "@triliumnext/core";
+import { Application } from "express";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import supertest from "supertest";
+import { createNote, login } from "./utils.js";
+import config from "../../src/services/config.js";
+import { randomUUID } from "crypto";
+
+let app: Application;
+let token: string;
+
+const USER = "etapi";
+let content: string;
+
+describe("etapi/search", () => {
+    beforeAll(async () => {
+        config.General.noAuthentication = false;
+        const buildApp = (await (import("../../src/app.js"))).default;
+        app = await buildApp();
+        token = await login(app);
+
+        content = randomUUID();
+        await createNote(app, token, content);
+    });
+
+    it("finds by content", async () => {
+        const response = await supertest(app)
+            .get(`/etapi/notes?search=${content}&debug=true`)
+            .auth(USER, token, { "type": "basic"})
+            .expect(200);
+        expect(response.body.results).toHaveLength(1);
+    });
+
+    it("does not find by content when fast search is on", async () => {
+        const response = await supertest(app)
+            .get(`/etapi/notes?search=${content}&debug=true&fastSearch=true`)
+            .auth(USER, token, { "type": "basic"})
+            .expect(200);
+        expect(response.body.results).toHaveLength(0);
+    });
+
+    it("attribute = uses strict equality, not word/phrase matching", async () => {
+        // Regression for #9422: "#capital=Vienna" must match the note whose label
+        // value equals "Vienna" exactly, and must NOT match one whose value merely
+        // contains the word "Vienna" (e.g. "Vienna Austria").
+        const exactNoteId = await createNoteWithLabel(app, token, "capital", "Vienna");
+        await createNoteWithLabel(app, token, "capital", "Vienna Austria");
+
+        const query = encodeURIComponent("#capital=Vienna");
+        const response = await supertest(app)
+            .get(`/etapi/notes?search=${query}`)
+            .auth(USER, token, { "type": "basic"})
+            .expect(200);
+
+        const resultIds = response.body.results.map((r: { noteId: string }) => r.noteId);
+        expect(resultIds).toStrictEqual([exactNoteId]);
+    });
+
+    describe("query parameter handling", () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it("rejects a missing search query parameter", async () => {
+            const response = await supertest(app)
+                .get("/etapi/notes")
+                .auth(USER, token, { "type": "basic"})
+                .expect(400);
+            expect(response.body.code).toStrictEqual("SEARCH_QUERY_PARAM_MANDATORY");
+        });
+
+        it("accepts string, order and integer parameters", async () => {
+            await supertest(app)
+                .get("/etapi/notes?search=root&ancestorNoteId=root&orderBy=title&orderDirection=asc&limit=5&includeArchivedNotes=true")
+                .auth(USER, token, { "type": "basic"})
+                .expect(200);
+        });
+
+        it("orders notes by title according to orderDirection", async () => {
+            const marker = randomUUID();
+            const earlier = `AAA ${marker}`;
+            const later = `ZZZ ${marker}`;
+            await createTitledNote(app, token, earlier, marker);
+            await createTitledNote(app, token, later, marker);
+
+            const titles = async (direction: string) => {
+                const response = await supertest(app)
+                    .get(`/etapi/notes?search=${marker}&orderBy=title&orderDirection=${direction}`)
+                    .auth(USER, token, { "type": "basic"})
+                    .expect(200);
+                return response.body.results.map((note: { title: string }) => note.title);
+            };
+
+            expect(await titles("asc")).toEqual([earlier, later]);
+            expect(await titles("desc")).toEqual([later, earlier]);
+        });
+
+        it("rejects a non-boolean flag", async () => {
+            const response = await supertest(app)
+                .get("/etapi/notes?search=root&fastSearch=maybe")
+                .auth(USER, token, { "type": "basic"})
+                .expect(400);
+            expect(response.body.code).toStrictEqual("SEARCH_PARAM_VALIDATION_ERROR");
+        });
+
+        it("rejects an invalid order direction", async () => {
+            const response = await supertest(app)
+                .get("/etapi/notes?search=root&orderDirection=sideways")
+                .auth(USER, token, { "type": "basic"})
+                .expect(400);
+            expect(response.body.code).toStrictEqual("SEARCH_PARAM_VALIDATION_ERROR");
+        });
+
+        it("rejects a non-integer limit", async () => {
+            const response = await supertest(app)
+                .get("/etapi/notes?search=root&limit=lots")
+                .auth(USER, token, { "type": "basic"})
+                .expect(400);
+            expect(response.body.code).toStrictEqual("SEARCH_PARAM_VALIDATION_ERROR");
+        });
+
+        it("reports a generic 500 when the search service throws", async () => {
+            vi.spyOn(searchService, "findResultsWithQuery").mockImplementation(() => {
+                throw new Error("boom");
+            });
+            const response = await supertest(app)
+                .get("/etapi/notes?search=root")
+                .auth(USER, token, { "type": "basic"})
+                .expect(500);
+            expect(response.body.code).toStrictEqual("GENERIC");
+        });
+    });
+
+    it("finds no note for a query with note.reminder that reports an error", async () => {
+        const scoped = await createNoteWithLabel(app, token, "reminderScope", "");
+        const outside = await createNote(app, token, randomUUID());
+        const now = new Date();
+        const today = [ now.getFullYear(), now.getMonth() + 1, now.getDate() ]
+            .map((part) => String(part).padStart(2, "0")).join("-");
+        cls.init(() => becca.getNoteOrThrow(outside).setLabel("reminder", `${today} 23:59`));
+
+        const find = async (query: string) => {
+            const response = await supertest(app)
+                .get(`/etapi/notes?search=${encodeURIComponent(query)}`)
+                .auth(USER, token, { "type": "basic" })
+                .expect(200);
+            return response.body.results.map((result: { noteId: string }) => result.noteId);
+        };
+        expect(await find("#reminderScope")).toStrictEqual([ scoped ]);
+        expect(await find("note.reminder = TODAY")).toContain(outside);
+
+        expect(await find("#reminderScope and not(note.reminder = 2026-02-30)")).toStrictEqual([]);
+        expect(await find("#reminderScope and not(note.reminder = TODAY")).toStrictEqual([]);
+    });
+});
+
+async function createTitledNote(app: Application, token: string, title: string, content: string) {
+    const response = await supertest(app)
+        .post("/etapi/create-note")
+        .auth(USER, token, { "type": "basic" })
+        .send({
+            parentNoteId: "root",
+            title,
+            type: "text",
+            content
+        })
+        .expect(201);
+
+    return response.body.note.noteId as string;
+}
+
+async function createNoteWithLabel(app: Application, token: string, name: string, value: string) {
+    const noteId = await createNote(app, token, randomUUID());
+    const attributeId = `label${randomUUID().replace(/-/g, "")}`.substring(0, 32);
+
+    await supertest(app)
+        .post("/etapi/attributes")
+        .auth(USER, token, { "type": "basic" })
+        .send({ attributeId, noteId, type: "label", name, value })
+        .expect(201);
+
+    return noteId;
+}

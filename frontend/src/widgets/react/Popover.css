@@ -1,0 +1,71 @@
+/*
+ * The surface an anchored popover is drawn on: the sheet the overlay panels wear (see
+ * OverlayPanel.css), stood beside its anchor rather than over a canvas. What it holds and how wide
+ * it is are the caller's.
+ */
+.tn-popover {
+    /* Above the note split's own layers; menus and dialogs stand higher still. */
+    z-index: 998;
+
+    /* Above a modal (1055), on the layer of `.attr-detail`; menus (1200) stand higher still. */
+    &.over-modal {
+        z-index: 1060;
+    }
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: var(--menu-background-color);
+    color: var(--menu-text-color);
+    border: 1px solid var(--dropdown-border-color);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px #0003;
+    backdrop-filter: var(--dropdown-backdrop-filter, blur(10px));
+}
+
+/* Hidden until `placeFloating()` sets its position. */
+.tn-popover:not(.maximized) {
+    top: 0;
+    left: 0;
+    visibility: hidden;
+}
+
+/* A maximized card (see `maximized` in Popover.tsx). `Popover` removes `data-placement` together
+   with the inline position, so these rules apply only once both are gone. */
+.tn-popover.maximized:not([data-placement]) {
+    position: fixed;
+    inset-block: 5vh;
+    inset-inline: 0;
+    margin-inline: auto;
+    max-width: calc(100vw - 4rem);
+}
+
+.tn-popover.maximized > .tn-floating-arrow {
+    display: none;
+}
+
+/* Frosting suits a card standing beside something, not one grown to fill the window: there is
+   little left to see through it, and a surface that size reads as smeared rather than glassy. The
+   opaque menu colour is the one the theme falls back to wherever the blur cannot be had (see the
+   `body.background-effects` rules in theme-next/base.css); the themes that state no such colour
+   have an opaque menu colour to begin with. */
+.tn-popover.maximized {
+    background: var(--menu-background-color-no-backdrop, var(--menu-background-color));
+    backdrop-filter: none;
+}
+
+/* The card's sibling rather than its child: `backdrop-filter` above makes the card the containing
+   block for anything fixed within it. */
+.tn-popover-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 997;
+
+    &.over-modal {
+        z-index: 1059;
+    }
+    /* Each theme states the colour opaque and leaves the dimming to `.modal-backdrop.show`, which
+       is Bootstrap's and not in play here. */
+    background: var(--modal-backdrop-color, #000);
+    opacity: 0.5;
+}

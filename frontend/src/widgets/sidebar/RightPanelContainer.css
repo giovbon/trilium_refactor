@@ -1,0 +1,70 @@
+:where(:root) {
+    --right-pane-peek-border-radius: 8px 0 0 8px;
+    --right-pane-peek-background: #ffffffe7;
+    --right-pane-peek-backdrop-filter: blur(12px) saturate(1.5);
+}
+
+/* Reserve a fixed-width gutter on the viewport's right edge for the peek button, which is
+   absolutely positioned within it (see PeekPaneButton.css). Split sizes the panes
+   inside the padded content box, so they never sit under the button, and the button stays put
+   regardless of whether the right pane is open. */
+#vertical-main-container {
+    --right-pane-peek-button-width: 12px;
+    --peek-pane-button-width: var(--right-pane-peek-button-width);
+    /* +4px leaves a small gap between the right pane (and #center-pane) and the peek button. */
+    --right-pane-peek-button-gutter: calc(var(--right-pane-peek-button-width) + 4px);
+    position: relative;
+    padding-inline-end: var(--right-pane-peek-button-gutter);
+}
+
+body.layout-horizontal #vertical-main-container {
+    --right-pane-peek-button-gutter: calc(var(--right-pane-peek-button-width) + 2px);
+}
+
+body.layout-vertical .right-pane-peek-button {
+    border-bottom: 1px solid var(--status-bar-border-color);
+}
+
+/* The button follows the translucency of the rightmost split. */
+body.desktop.background-effects.last-split-bgfx #center-pane ~ .right-pane-peek-button {
+    --peek-button-expand-background-color: var(--center-pane-background-color-bgfx, var(--main-background-color));
+}
+
+#right-pane-host.peek {
+    inset-inline-start: 0;
+    inset-inline-end: var(--right-pane-peek-button-gutter);
+}
+
+#right-pane.right-pane-mode-peek {
+    background: var(--right-pane-peek-background);
+    backdrop-filter: var(--right-pane-peek-backdrop-filter);
+    border-radius: var(--right-pane-peek-border-radius);
+}
+
+/* Backdrop effects are disabled, so peek mode needs a solid background. */
+body.backdrop-effects-disabled #right-pane.right-pane-mode-peek {
+    background: var(--right-pane-background-color);
+}
+
+#mobile-rest-container {
+    --right-pane-peek-button-width: 16px;
+
+    > .right-pane-peek-button {
+        --peek-pane-button-width: var(--right-pane-peek-button-width);
+        --peek-button-expand-background-color: transparent;
+        position: relative;
+        flex: none;
+        order: 1;
+        border-bottom: 0;
+    }
+
+    > #right-pane-host.peek {
+        inset-inline-start: 0;
+        inset-inline-end: var(--right-pane-peek-button-width);
+    }
+
+    > #right-pane-host:not(.peek) {
+        flex: none;
+        width: clamp(230px, 25%, 40%);
+    }
+}

@@ -34,7 +34,7 @@ func scanEntityChange(scanner interface{ Scan(...any) error }) (*model.EntityCha
 // InsertEntityChange appends one row to the change log and returns its ID.
 func (qs *Queries) InsertEntityChange(ctx context.Context, change *model.EntityChange) (int64, error) {
 	res, err := qs.q.ExecContext(ctx, `
-		INSERT INTO entity_changes (entityName, entityId, hash, isErased, changeId, componentId,
+		INSERT OR REPLACE INTO entity_changes (entityName, entityId, hash, isErased, changeId, componentId,
 			instanceId, isSynced, utcDateChanged)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		change.EntityName, change.EntityID, change.Hash, boolInt(change.IsErased),

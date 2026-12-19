@@ -1,0 +1,6006 @@
+openapi: 3.1.0
+info:
+  title: Internal Trilium API
+  version: 0.107.0
+  description: |
+    This is the internal API used by the Trilium Notes client application.
+    
+    **Important:** This API is primarily intended for internal use by the Trilium client.
+    For external integrations, please use the [ETAPI (External Trilium API)](https://github.com/TriliumNext/Trilium/blob/main/docs/User%20Guide/User%20Guide/Advanced%20Usage/ETAPI%20(REST%20API).md#etapi-rest-api) instead.
+    
+    ## Signing in
+    
+    Most endpoints require session-based authentication. You can authenticate using:
+    - **Password login**: POST to `/login` with password
+    - **Token authentication**: Generate a token via `/api/login/token`
+    - **Sync authentication**: Use document secret for sync operations
+    
+    ## Rate Limiting
+    
+    Authentication endpoints are rate-limited to prevent brute force attacks.
+    
+    ## CSRF Protection
+    
+    State-changing operations require CSRF tokens when using session authentication.
+    
+  contact:
+        name: Trilium Notes Team
+        email: contact@eliandoran.me
+        url: https://triliumnotes.org
+  license:
+      name: GNU Affero General Public License v3.0 or later
+      url: https://www.gnu.org/licenses/agpl-3.0.en.html
+    
+servers:
+  - url: http://localhost:8080
+    description: Default local server
+  - url: https://your-trilium-server.com
+    description: Your Trilium server
+
+tags:
+  - name: Sessions
+    description: Login, logout, and session management
+    x-icon: bx bx-log-in
+  - name: Notes
+    description: Core note operations
+    x-icon: bx bx-note
+  - name: Tree
+    description: Note tree structure and branches
+    x-icon: bx bx-sitemap
+  - name: Attributes
+    description: Note attributes and metadata
+    x-icon: bx bx-purchase-tag
+  - name: Attachments
+    description: File attachments
+    x-icon: bx bx-paperclip
+  - name: Revisions
+    description: Note revision history
+    x-icon: bx bx-history
+  - name: Search
+    description: Search and discovery
+    x-icon: bx bx-search
+  - name: Import/Export
+    description: Import and export operations
+    x-icon: bx bx-transfer
+  - name: OCR
+    description: Text recognition
+    x-icon: bx bx-file
+  - name: Sync
+    description: Synchronization between instances
+    x-icon: bx bx-sync
+  - name: Scripting
+    description: Script execution and automation
+    x-icon: bx bx-code-alt
+  - name: Configuration
+    description: System options and settings
+    x-icon: bx bx-cog
+  - name: Database
+    description: Database operations
+    x-icon: bx bx-data
+  - name: Security
+    description: Security features (2FA, tokens)
+    x-icon: bx bx-shield-quarter
+  - name: Special Notes
+    description: Special note types (calendar, inbox)
+    x-icon: bx bx-star
+  - name: Visualization
+    description: Maps and visualizations
+    x-icon: bx bx-map-alt
+  - name: External
+    description: External integrations (clipper, sender)
+    x-icon: bx bx-globe
+  - name: Utilities
+    description: Miscellaneous utilities
+    x-icon: bx bx-wrench
+
+security:
+  - sessionAuth: []
+  - tokenAuth: []
+
+paths:
+  # Session endpoints
+  /login:
+    post:
+      tags: [Sessions]
+      summary: Login with password
+      description: Responds with 401 when the password is wrong or, with two-factor authentication enabled, the TOTP token is missing or wrong.
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+                totpToken:
+                  type: string
+                  description: TOTP token if 2FA is enabled
+      responses:
+        '200':
+          description: Login successful
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: trilium.sid=s%3A...
+        '401':
+          description: Invalid credentials
+          
+  /api/login/token:
+    post:
+      tags: [Sessions]
+      summary: Generate API token
+      operationId: generateToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+                tokenName:
+                  type: string
+                  description: Optional name for the token
+      responses:
+        '201':
+          description: Token created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authToken:
+                    type: string
+                    description: API authentication token
+                    
+  /api/login/sync:
+    post:
+      tags: [Sessions, Sync]
+      summary: Sync login using document secret
+      operationId: loginSync
+      externalDocs:
+        description: HMAC calculation
+        url: https://github.com/TriliumNext/Trilium/blob/v0.107.0/apps/server/src/crypto_provider.ts#L33-L37
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [timestamp, hash, syncVersion]
+              properties:
+                timestamp:
+                  type: string
+                  format: date-time
+                hash:
+                  type: string
+                  description: HMAC hash of document secret and timestamp
+                syncVersion:
+                  type: integer
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  instanceId:
+                    type: string
+                  maxEntityChangeId:
+                    type: string
+        '400':
+          description: Sync version / document secret mismatch
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Non-matching sync versions, local is version ${server syncVersion}, remote is ${requested syncVersion}. It is recommended to run same version of Trilium on both sides of sync"
+        '401':
+          description: Timestamp mismatch
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Auth request time is out of sync, please check that both client and server have correct time. The difference between clocks has to be smaller than 5 minutes"
+
+  /api/login/protected:
+    post:
+      tags: [Sessions, Security]
+      summary: Enter protected session
+      operationId: enterProtectedSession
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Protected session entered
+        '401':
+          description: Invalid password
+          
+  /api/logout/protected:
+    post:
+      tags: [Sessions, Security]
+      summary: Exit protected session
+      operationId: exitProtectedSession
+      responses:
+        '204':
+          description: Protected session exited
+          
+  /api/login/protected/touch:
+    post:
+      tags: [Sessions, Security]
+      summary: Keep protected session alive
+      operationId: touchProtectedSession
+      responses:
+        '204':
+          description: Session refreshed
+
+  # OAuth endpoints
+  /api/oauth/status:
+    get:
+      tags: [Sessions]
+      summary: Get OAuth status
+      operationId: getOAuthStatus
+      responses:
+        '200':
+          description: OAuth status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  configured:
+                    type: boolean
+                  providers:
+                    type: array
+                    items:
+                      type: string
+                      
+  /api/oauth/validate:
+    get:
+      tags: [Sessions]
+      summary: Validate OAuth configuration
+      operationId: validateOAuth
+      responses:
+        '200':
+          description: OAuth validation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  errors:
+                    type: array
+                    items:
+                      type: string
+
+  # App Info
+  /api/app-info:
+    get:
+      tags: [Configuration]
+      summary: Get application information
+      operationId: getAppInfo
+      responses:
+        '200':
+          description: Application information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppInfo'
+
+  # Setup endpoints
+  /api/setup/status:
+    get:
+      tags: [Configuration]
+      summary: Get setup status
+      operationId: getSetupStatus
+      security: []
+      responses:
+        '200':
+          description: Setup status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  isInitialized:
+                    type: boolean
+                  schemaExists:
+                    type: boolean
+                  syncVersion:
+                    type: integer
+                    
+  /api/setup/new-document:
+    post:
+      tags: [Configuration]
+      summary: Initialize new document
+      operationId: initNewDocument
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  format: password
+                theme:
+                  type: string
+      responses:
+        '201':
+          description: Document initialized
+          
+  /api/setup/sync-from-server:
+    post:
+      tags: [Configuration, Sync]
+      summary: Setup sync from server
+      operationId: setupSyncFromServer
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [syncServerHost, password]
+              properties:
+                syncServerHost:
+                  type: string
+                  format: uri
+                syncProxy:
+                  type: string
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Sync setup successful
+          
+  /api/setup/sync-seed:
+    get:
+      tags: [Configuration, Sync]
+      summary: Get sync seed for setup
+      operationId: getSyncSeed
+      security: []
+      responses:
+        '200':
+          description: Sync seed information
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - options
+                  - syncVersion
+                properties:
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - name
+                        - value
+                      properties:
+                        name:
+                          type: string
+                          description: Either `"documentId"` or `"documentSecret"`.
+                        value:
+                          type: string
+                  syncVersion:
+                    type: integer
+
+  # Note operations
+  /api/notes/{noteId}:
+    get:
+      tags: [Notes]
+      summary: Get note metadata
+      operationId: getNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '404':
+          description: Note not found
+          
+    delete:
+      tags: [Notes]
+      summary: Delete note
+      operationId: deleteNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: taskId
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Task group identifier
+        - name: eraseNotes
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: last
+          in: query
+          required: true
+          schema:
+            type: boolean
+          description: Whether this is the last request of this task group
+      responses:
+        '204':
+          description: Note deleted
+        '404':
+          description: Note not found
+
+  /api/notes/{noteId}/blob:
+    get:
+      tags: [Notes]
+      summary: Get note content
+      operationId: getNoteContent
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Blob'
+        '404':
+          description: Note not found
+          
+  /api/notes/{noteId}/data:
+    put:
+      tags: [Notes]
+      summary: Update note content
+      description: >-
+        Saves the content of a note. A save with `base` names the version that the content is
+        based on: it is refused with 409, and saves nothing, when the note has another format
+        (type, or Markdown and other code) or another blob, or when an attachment row does not
+        hold. In such a save, a row with `attachmentId` replaces that attachment only while it is
+        at `blobId`, and a row without one creates an attachment of its title, refused when the
+        note has one. The answer is what the next save is based on. A save without `base` is
+        unconditional, and answers 204.
+      operationId: updateNoteContent
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                attachments:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SavedAttachmentRow'
+                base:
+                  $ref: '#/components/schemas/NoteSaveBase'
+                keepOther:
+                  type: boolean
+                  description: >-
+                    Saves over the version that `base` names, which another writer saved, after
+                    the note keeps that version as a revision
+      responses:
+        '200':
+          description: Content updated, by a save with `base`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blobId, attachments]
+                properties:
+                  blobId:
+                    type: string
+                  attachments:
+                    type: array
+                    description: The attachments that the save created or replaced
+                    items:
+                      $ref: '#/components/schemas/SavedAttachmentBase'
+                  content:
+                    type: string
+                    description: The content as stored, when the server changed what was sent
+        '204':
+          description: Content updated, by a save without `base`
+        '400':
+          description: A malformed `base`, or `keepOther` without `base`
+        '404':
+          description: Note not found
+        '409':
+          description: The note has another format or version than the save is based on
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveConflict'
+
+  /api/notes/{noteId}/metadata:
+    get:
+      tags: [Notes]
+      summary: Get note timestamps
+      operationId: getNoteMetadata
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note timestamps
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Timestamps'
+        '404':
+          description: Note not found
+          
+  /api/notes/{noteId}/blocks:
+    get:
+      tags: [Notes]
+      summary: Get blocks of a text note
+      description: >-
+        The blocks of a text note that `block` points at, as their exact HTML source, so that an
+        excerpt can edit them apart from the rest of the note. The range must be a run of whole
+        sibling blocks. A run of list items comes inside a copy of its list, numbered as in the
+        note.
+      operationId: getNoteBlocks
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: block
+          in: query
+          required: true
+          schema:
+            type: string
+          description: >-
+            The block id of one block, or the ids of the first and the last block of a range
+            joined with `:`
+          example: eaJkN47U8kI4:2ZrHG8GH3TGW
+      responses:
+        '200':
+          description: The HTML of the blocks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [content, hash, note]
+                properties:
+                  content:
+                    type: string
+                    example: '<p data-trilium-block-id="eaJkN47U8kI4">First paragraph</p>'
+                  hash:
+                    type: string
+                    description: The hash of `content`, which a save of the blocks is based on
+                  note:
+                    type: string
+                    description: >-
+                      The whole note that `content` was read from, which a draft of the blocks
+                      goes into
+        '400':
+          description: >-
+            No `block` parameter, a note that is not a text note, or a protected note without a
+            protected session
+        '404':
+          description: >-
+            The note or a block of the range does not exist, or the range is not a run of whole
+            sibling blocks
+    put:
+      tags: [Notes]
+      summary: Replace blocks of a text note
+      description: >-
+        Replaces the blocks that `block` points at with `content` and saves the note as
+        `PUT /api/notes/{noteId}/data` does, with a revision when one is due. The rest of the note
+        keeps its bytes. Block ids in `content` that the note holds outside the range are removed.
+        For a run of list items, `content` is a list: when its tag and `class` match the original
+        list, its items replace the run and its other attributes apply to the whole list;
+        otherwise the original list is split around `content`. `block` is the range as the note
+        stores it before the change; once the blocks at its edges change, later requests use the
+        new range.
+      operationId: updateNoteBlocks
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: block
+          in: query
+          required: true
+          schema:
+            type: string
+          description: >-
+            The block id of one block, or the ids of the first and the last block of a range
+            joined with `:`
+          example: eaJkN47U8kI4:2ZrHG8GH3TGW
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  description: The HTML of the blocks
+                  example: '<p data-trilium-block-id="eaJkN47U8kI4">First paragraph</p>'
+                attachments:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SavedAttachmentRow'
+                base:
+                  type: object
+                  required: [hash]
+                  description: >-
+                    The `hash` of the blocks as read. The save is refused with 409 when the blocks
+                    have changed since; a change elsewhere in the note goes through.
+                  properties:
+                    hash:
+                      type: string
+                keepOther:
+                  type: boolean
+                  description: >-
+                    Saves over the blocks that `base` names, after the note keeps its version as a
+                    revision
+                block:
+                  type: string
+                  description: The range of the blocks after the save, when it differs from `block`
+      responses:
+        '200':
+          description: Blocks replaced, by a save with `base`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hash, note, attachments]
+                properties:
+                  hash:
+                    type: string
+                    nullable: true
+                    description: >-
+                      The hash of the blocks as saved, `null` when they cannot be read apart
+                  note:
+                    type: string
+                    description: >-
+                      The whole note as the save left it, which a draft of the blocks goes into
+                  attachments:
+                    type: array
+                    description: The attachments that the save created or replaced
+                    items:
+                      $ref: '#/components/schemas/SavedAttachmentBase'
+        '204':
+          description: Blocks replaced, by a save without `base`
+        '409':
+          description: >-
+            The blocks, or an attachment that the save replaces, changed since they were read
+            (`version`), or the blocks can no longer be saved apart (`format`, `range`)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/BlocksVersionConflict'
+                  - $ref: '#/components/schemas/BlocksGoneConflict'
+        '400':
+          description: >-
+            No `block` parameter, no `content`, a malformed `base`, `keepOther` without `base`, a
+            note that is not a text note in a save without `base`, or a protected note without a
+            protected session
+        '404':
+          description: >-
+            The note or a block of the range does not exist, or the range is not a run of whole
+            sibling blocks
+
+  /api/notes/{noteId}/references:
+    get:
+      tags: [Notes]
+      summary: List the places inside a note that a link can point at
+      description: >-
+        The targets of a note, such as the headings and anchors of a text note, in the order that
+        the link lists show them, the targets of each kind together. A link points at a target by
+        adding its `params` to the path of the note: a heading of a text note through `?block=`
+        and its block id, an anchor through `?bookmark=`. A target without `params` needs a
+        reference first, which `POST /api/notes/{noteId}/references` creates. Such a target is
+        listed only when the note can take one. Titles are plain text, never HTML. A note whose
+        type has no targets lists none. The headings of a PDF file, the headings and bookmarks
+        of a Word (DOCX) or OpenDocument text (ODT) file, and the entries of an EPUB e-book's
+        table of contents come from its ToC cache, which the server builds when it is missing or
+        stale. Where the server cannot read PDFs (standalone, mobile), the answer for a PDF lists
+        none and carries `pendingToc` until the viewer of the file has built the cache. A DOCX,
+        ODT or EPUB file links a heading through `?heading=`, and a DOCX or ODT file a bookmark
+        through `?bookmark=`. An entry of an EPUB's table of contents that its preview does not
+        show is not listed.
+      operationId: getNoteReferences
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: The targets of the note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteReferences'
+        '400':
+          description: A protected note without a protected session
+        '404':
+          description: Note not found
+    post:
+      tags: [Notes]
+      summary: Give a target a reference
+      description: >-
+        Gives a target that `GET /api/notes/{noteId}/references` lists without `params` a
+        reference, unless it has one, and returns the link parameters that point at it. A request
+        names the target by exactly one of `index` and `line`. By `index`, the target is the one
+        at that position among the targets of its `kind` while its title is still `title`,
+        otherwise the only target of that kind with that title. By `line`, which only Markdown
+        notes take, it is the only heading whose block starts on that source line, while its
+        title is `title`. A request that names the `blobId` of its listing is refused with 409,
+        reason `listing`, when the note has another blob: the targets are then listed again. For a
+        heading of a text note, the reference is a block id. Read-only notes get the reference
+        too. It is the only change to the content, and no revision is saved.
+      operationId: createNoteReference
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, title]
+              properties:
+                kind:
+                  $ref: '#/components/schemas/ReferenceKind'
+                index:
+                  type: integer
+                  minimum: 0
+                  description: >-
+                    The position of the target among the targets of its kind. Not sent with
+                    `line`.
+                  example: 0
+                line:
+                  type: integer
+                  minimum: 1
+                  description: >-
+                    The 1-based source line where the block of a heading of a Markdown note
+                    starts, in the blob `blobId`. Not sent with `index`, and requires `blobId`.
+                  example: 12
+                title:
+                  type: string
+                  minLength: 1
+                  description: The title of the target there
+                  example: Installation
+                blobId:
+                  type: string
+                  description: >-
+                    The `blobId` of the listing that the target was picked from. Required with
+                    `line`.
+      responses:
+        '200':
+          description: The link parameters of the target
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [params]
+                properties:
+                  params:
+                    $ref: '#/components/schemas/ReferenceParams'
+        '400':
+          description: >-
+            A malformed request, a note whose targets take no reference, a `line` for a note
+            that is not Markdown, a protected note without a protected session, or a note whose
+            content cannot be changed, such as a help page
+        '404':
+          description: Note not found
+        '409':
+          description: >-
+            No target matches, because the targets changed since they were listed, or the listing
+            was read from another blob (reason `listing`)
+
+  /api/notes/{noteId}/references/marked:
+    get:
+      tags: [Notes]
+      summary: List the headings of a text note with its content marked by their positions
+      description: >-
+        For a read-only view of a text note, which parses the content otherwise than the server.
+        Answers the heading targets as `GET /api/notes/{noteId}/references` lists them, before
+        any filtering, and the content with `data-trilium-heading-index` on the opening tag of
+        each of them, valued `<markToken>.<position>`. The position is the `index` that
+        `POST /api/notes/{noteId}/references` takes. `markToken` is drawn for each answer and
+        occurs nowhere in the content. Writes nothing.
+      operationId: getMarkedNoteHeadings
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: The headings and the marked content
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [headings, markedContent, markToken]
+                properties:
+                  blobId:
+                    type: string
+                    description: >-
+                      The blob that the headings and the content were read from, absent for a
+                      note without one
+                  headings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReferenceTarget'
+                  markedContent:
+                    type: string
+                    description: The content with each heading marked; never saved
+                  markToken:
+                    type: string
+                    description: The token that every mark of this answer starts with
+                    example: Xb2kQ9pLm4Rt
+        '400':
+          description: >-
+            A note that is not a text note, or a protected note without a protected session
+        '404':
+          description: Note not found
+
+  /api/notes/{noteId}/toc:
+    get:
+      tags: [Notes]
+      summary: Read the ToC cache of a note
+      description: >-
+        The table of contents that the ToC cache of a note holds, such as the outline of a PDF
+        file, the headings of a DOCX or ODT file or the entries of an EPUB e-book's table of
+        contents, without building it or writing anything. `ready` is a cache of the note as it is,
+        `stale` one of an earlier blob, `missing` a note without a cache that can be read,
+        `unavailable` a note that is gone or protected without a protected session, and `none` a
+        note that has no table of contents. `pendingToc` tells that the viewer of the document
+        builds the cache, since the server cannot read the format. Each heading carries the
+        `params` of a link to it.
+      operationId: getNoteToc
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: The cached table of contents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachedToc'
+    put:
+      tags: [Notes]
+      summary: Save the table of contents that the viewer read
+      description: >-
+        Saves the table of contents that the viewer of a document read, where the server cannot
+        read the format itself, which is PDF on standalone and mobile. The server checks it,
+        normalizes the titles and computes the ids of the headings. A valid cache that exists
+        already is kept.
+      operationId: saveNoteToc
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientToc'
+      responses:
+        '200':
+          description: The saved cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachedToc'
+        '400':
+          description: >-
+            A malformed table of contents, a note without a table of contents format, a protected
+            note without a protected session, or a server that reads the format itself
+        '404':
+          description: Note not found
+        '409':
+          description: The note has another blob than the one the viewer read (reason `changed`)
+
+  /api/notes/{noteId}/toc/build:
+    post:
+      tags: [Notes]
+      summary: Build the ToC cache of a note
+      description: >-
+        Answers the ToC cache of a note, and builds and saves it first when it is not valid and
+        the server can read the format. Where only the viewer can read it (PDF on standalone and
+        mobile), answers as `GET /api/notes/{noteId}/toc` does, with `pendingToc`. `unreadable` is
+        a file whose table of contents cannot be read.
+      operationId: buildNoteToc
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: The table of contents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachedToc'
+        '409':
+          description: The note changed during two builds in a row
+
+  /api/notes/{noteId}/title:
+    put:
+      tags: [Notes]
+      summary: Change note title
+      operationId: updateNoteTitle
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+      responses:
+        '204':
+          description: Title updated
+        '404':
+          description: Note not found
+          
+  /api/notes/{noteId}/type:
+    put:
+      tags: [Notes]
+      summary: Change note type and MIME
+      operationId: updateNoteType
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, mime]
+              properties:
+                type:
+                  $ref: '#/components/schemas/NoteType'
+                mime:
+                  type: string
+      responses:
+        '204':
+          description: Type updated
+        '404':
+          description: Note not found
+          
+  /api/notes/{noteId}/protect/{isProtected}:
+    put:
+      tags: [Notes, Security]
+      summary: Protect or unprotect note
+      operationId: protectNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: isProtected
+          in: path
+          required: true
+          schema:
+            type: boolean
+        - name: subtree
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '204':
+          description: Protection status updated
+        '404':
+          description: Note not found
+          
+  /api/notes/{noteId}/undelete:
+    put:
+      tags: [Notes]
+      summary: Undelete note
+      operationId: undeleteNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '204':
+          description: Note undeleted
+        '404':
+          description: Note not found
+          
+  /api/notes/{parentNoteId}/children:
+    post:
+      tags: [Notes, Tree]
+      summary: Create new note
+      operationId: createNote
+      parameters:
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: target
+          in: query
+          schema:
+            type: string
+            enum: [after, into]
+        - name: targetBranchId
+          in: query
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateNoteRequest'
+      responses:
+        '201':
+          description: Note created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note:
+                    $ref: '#/components/schemas/Note'
+                  branch:
+                    $ref: '#/components/schemas/Branch'
+                    
+  /api/notes/{noteId}/duplicate/{parentNoteId}:
+    post:
+      tags: [Notes, Tree]
+      summary: Duplicate note subtree
+      operationId: duplicateNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Note duplicated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+
+  /api/notes/{noteId}/calendar/split-series:
+    post:
+      tags: [Notes]
+      summary: Split a recurring event at an occurrence
+      description: >-
+        Duplicates the note, without its children, after it under `parentNoteId`, the parent
+        through which the calendar shows the note. The duplicate starts at `occurrence` and
+        repeats by the same rule, with a `COUNT` reduced by the occurrences before it; the
+        recurrence of the original ends the day before. The
+        `#recurrenceException` labels the note owns on or after `occurrence` move to the
+        duplicate. Answers 400 for a recurrence that the calendar's editor cannot show in its
+        fields, for the first occurrence, for a date that is not an occurrence, and for a missing
+        `parentNoteId` or one that is not a parent of the note.
+      operationId: splitSeries
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [occurrence, parentNoteId]
+              properties:
+                occurrence:
+                  type: string
+                  format: date
+                  description: The date of the occurrence that starts the second part, `YYYY-MM-DD`.
+                parentNoteId:
+                  type: string
+                  description: The parent of the note that the copy is placed under.
+      responses:
+        '200':
+          description: The series was split.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note:
+                    $ref: '#/components/schemas/Note'
+        '400':
+          description: The series cannot be split at this date.
+
+  /api/notes/{noteId}/revision:
+    post:
+      tags: [Notes, Revisions]
+      summary: Force save revision
+      operationId: saveRevision
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '201':
+          description: Revision saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+                
+  /api/notes/{noteId}/sort-children:
+    put:
+      tags: [Notes, Tree]
+      summary: Sort child notes
+      operationId: sortChildren
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sortBy:
+                  type: string
+                  enum: [title, dateCreated, dateModified]
+                sortDirection:
+                  type: string
+                  enum: [asc, desc]
+                foldersFirst:
+                  type: boolean
+                sortNatural:
+                  type: boolean
+                sortLocale:
+                  type: string
+      responses:
+        '204':
+          description: Children sorted
+          
+  /api/notes/{noteId}/convert-to-attachment:
+    post:
+      tags: [Notes, Attachments]
+      summary: Convert note to attachment
+      operationId: convertToAttachment
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note converted to attachment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+
+  # File operations
+  /api/notes/{noteId}/file:
+    put:
+      tags: [Notes]
+      summary: Upload file to note
+      operationId: uploadFileToNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: File uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileUploaded'
+          
+  /api/notes/{noteId}/open:
+    get:
+      tags: [Notes]
+      summary: Open file note
+      operationId: openFileNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - $ref: '#/components/parameters/expectedBlobId'
+      responses:
+        '200':
+          description: File content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '409':
+          description: The note holds another blob than `blobId`
+                
+  /api/notes/download/{noteId}:
+    get:
+      tags: [Notes]
+      summary: Download file note
+      operationId: downloadFileNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: File content
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="document.pdf"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/notes/{noteId}/download:
+    get:
+      tags: [Notes]
+      summary: Download file note (alternative path)
+      operationId: downloadFileNoteAlt
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: File content
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="document.pdf"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/attachments/{attachmentId}/open-partial:
+    get:
+      tags: [Attachments]
+      summary: Stream file with partial content support
+      operationId: openPartialFileAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Range
+          in: header
+          schema:
+            type: string
+            example: bytes=0-1023
+      responses:
+        '206':
+          description: Partial content
+          headers:
+            Content-Range:
+              schema:
+                type: string
+                example: bytes 0-1023/146515
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/notes/{noteId}/save-to-tmp-dir:
+    post:
+      tags: [Notes]
+      summary: Save note to temp directory
+      operationId: saveToTmpDir
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: File saved to temp directory
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filePath:
+                    type: string
+                    
+  /api/notes/{noteId}/upload-modified-file:
+    post:
+      tags: [Notes]
+      summary: Update note from modified temp file
+      operationId: uploadModifiedFile
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filePath]
+              properties:
+                filePath:
+                  type: string
+      responses:
+        '204':
+          description: Note updated from file
+
+  /api/notes/metadata:
+    post:
+      tags: [Notes]
+      summary: Retrieve the timestamps of several notes at once
+      operationId: notesMetadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                noteIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: The timestamps of each note found, keyed by note ID
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  $ref: "#/components/schemas/Timestamps"
+
+  # Tree and branch operations
+  /api/tree:
+    get:
+      tags: [Tree]
+      summary: Get tree structure
+      operationId: getTree
+      parameters:
+        - name: subTreeNoteId
+          in: query
+          schema:
+            type: string
+          description: Limit tree to this note and descendants
+      responses:
+        '200':
+          description: Tree structure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Note'
+                  branches:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Branch'
+                  attributes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Attribute'
+                      
+  /api/tree/load:
+    post:
+      tags: [Tree]
+      summary: Load specific notes
+      operationId: loadNotes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noteIds]
+              properties:
+                noteIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Loaded notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Note'
+                  branches:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Branch'
+                  attributes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Attribute'
+                      
+  /api/branches/{branchId}:
+    delete:
+      tags: [Tree]
+      summary: Delete branch
+      operationId: deleteBranch
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: taskId
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Task group identifier
+        - name: eraseNotes
+          in: query
+          schema:
+            type: boolean
+        - name: last
+          in: query
+          required: true
+          schema:
+            type: boolean
+          description: Whether this is the last request of this task group
+      responses:
+        '200':
+          description: Branch deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  noteDeleted:
+                    type: boolean
+                    description: Whether the last note clone was deleted
+                    
+  /api/branches/{branchId}/move-to/{parentBranchId}:
+    put:
+      tags: [Tree]
+      summary: Move branch to new parent
+      operationId: moveBranchToParent
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: parentBranchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Branch moved
+          
+  /api/branches/{branchId}/move-before/{beforeBranchId}:
+    put:
+      tags: [Tree]
+      summary: Move branch before another
+      operationId: moveBranchBefore
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: beforeBranchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Branch moved
+          
+  /api/branches/{branchId}/move-after/{afterBranchId}:
+    put:
+      tags: [Tree]
+      summary: Move branch after another
+      operationId: moveBranchAfter
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: afterBranchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Branch moved
+          
+  /api/branches/{branchId}/expanded/{expanded}:
+    put:
+      tags: [Tree]
+      summary: Set branch expanded state
+      operationId: setBranchExpanded
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: expanded
+          in: path
+          required: true
+          schema:
+            type: boolean
+      responses:
+        '204':
+          description: Expanded state updated
+          
+  /api/branches/{branchId}/expanded-subtree/{expanded}:
+    put:
+      tags: [Tree]
+      summary: Set subtree expanded state
+      operationId: setSubtreeExpanded
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: expanded
+          in: path
+          required: true
+          schema:
+            type: boolean
+      responses:
+        '204':
+          description: Subtree expanded state updated
+          
+  /api/branches/{branchId}/set-prefix:
+    put:
+      tags: [Tree]
+      summary: Set branch prefix
+      operationId: setBranchPrefix
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prefix:
+                  type: string
+                  nullable: true
+      responses:
+        '204':
+          description: Prefix updated
+
+  # Cloning operations
+  /api/notes/{noteId}/clone-to-branch/{parentBranchId}:
+    put:
+      tags: [Tree, Notes]
+      summary: Clone note to branch
+      operationId: cloneToBranch
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: parentBranchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Note cloned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+                
+  /api/notes/{noteId}/clone-to-note/{parentNoteId}:
+    put:
+      tags: [Tree, Notes]
+      summary: Clone note to parent note
+      operationId: cloneToNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Note cloned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+                
+  /api/notes/{noteId}/clone-after/{afterBranchId}:
+    put:
+      tags: [Tree, Notes]
+      summary: Clone note after branch
+      operationId: cloneAfterBranch
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: afterBranchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Note cloned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+
+  /api/notes/{noteId}/clone-before/{beforeBranchId}:
+    put:
+      tags: [Tree, Notes]
+      summary: Clone note before branch
+      operationId: cloneBeforeBranch
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: beforeBranchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Note cloned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Branch'
+
+  /api/notes/{noteId}/toggle-in-parent/{parentNoteId}/{present}:
+    put:
+      tags: [Tree, Notes]
+      summary: Toggle note presence in parent
+      operationId: toggleInParent
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: present
+          in: path
+          required: true
+          schema:
+            type: boolean
+      responses:
+        '204':
+          description: Presence toggled
+
+  # Attributes
+  /api/notes/{noteId}/attributes:
+    get:
+      tags: [Attributes]
+      summary: Get effective note attributes
+      operationId: getNoteAttributes
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note attributes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Attribute'
+                  
+    post:
+      tags: [Attributes]
+      summary: Add note attribute
+      operationId: addNoteAttribute
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Attribute'
+      responses:
+        '201':
+          description: Attribute added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attribute'
+                
+    put:
+      tags: [Attributes]
+      summary: Update all note attributes
+      operationId: updateNoteAttributes
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Attribute'
+      responses:
+        '204':
+          description: Attributes updated
+          
+  /api/notes/{noteId}/attributes/{attributeId}:
+    delete:
+      tags: [Attributes]
+      summary: Delete attribute
+      operationId: deleteAttribute
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: attributeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Attribute deleted
+          
+  /api/notes/{noteId}/attribute:
+    put:
+      tags: [Attributes]
+      summary: Update single attribute
+      operationId: updateAttribute
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Attribute'
+      responses:
+        '204':
+          description: Attribute updated
+          
+  /api/notes/{noteId}/set-attribute:
+    put:
+      tags: [Attributes]
+      summary: Set attribute value
+      operationId: setAttribute
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, name, value]
+              properties:
+                type:
+                  type: string
+                  enum: [label, relation]
+                name:
+                  type: string
+                value:
+                  type: string
+      responses:
+        '204':
+          description: Attribute set
+          
+  /api/notes/{noteId}/relations/{name}/to/{targetNoteId}:
+    put:
+      tags: [Attributes]
+      summary: Create relation
+      operationId: createRelation
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: targetNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Relation created
+          
+    delete:
+      tags: [Attributes]
+      summary: Delete relation
+      operationId: deleteRelation
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: targetNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Relation deleted
+          
+  /api/attribute-names:
+    get:
+      tags: [Attributes]
+      summary: Get attribute name suggestions
+      operationId: getAttributeNames
+      parameters:
+        - name: type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [label, relation]
+        - name: query
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attribute names
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+                  
+  /api/attribute-values/{attributeName}:
+    get:
+      tags: [Attributes]
+      summary: Get values for attribute
+      operationId: getAttributeValues
+      parameters:
+        - name: attributeName
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attribute values
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+
+  # Attachments
+  /api/notes/{noteId}/attachments:
+    get:
+      tags: [Attachments]
+      summary: Get note attachments
+      operationId: getNoteAttachments
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note attachments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Attachment'
+                  
+    post:
+      tags: [Attachments]
+      summary: Save attachment
+      description: >-
+        Saves an attachment of the note, replacing the one that `matchBy` finds or creating one. A
+        save with `blobId` names the blob that the replaced attachment was read at: it is refused
+        with 409, and saves nothing, when that attachment has another blob now. The answer is what
+        the next save is based on. A save without `blobId` is unconditional, and answers 204.
+      operationId: saveAttachment
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: matchBy
+          in: query
+          description: >-
+            How the attachment to replace is found: by `attachmentId` (the default) or by `title`
+          schema:
+            type: string
+            enum: [attachmentId, title]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role, mime, title]
+              properties:
+                attachmentId:
+                  type: string
+                role:
+                  type: string
+                mime:
+                  type: string
+                title:
+                  type: string
+                content:
+                  type: string
+                blobId:
+                  type: string
+                  description: The blob that the replaced attachment was read at
+                keepOther:
+                  type: boolean
+                  description: >-
+                    Saves over the attachment that another writer saved, after the note keeps its
+                    version as a revision
+      responses:
+        '200':
+          description: Attachment saved, by a save with `blobId`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedAttachmentBase'
+        '204':
+          description: Attachment saved, by a save without `blobId`
+        '400':
+          description: A `blobId` that is not a string, or `keepOther` without `blobId`
+        '404':
+          description: Note not found
+        '409':
+          description: >-
+            The replaced attachment has another blob than the save is based on. `attachments`
+            holds that attachment as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveConflict'
+
+  /api/notes/{noteId}/attachments/upload:
+    post:
+      tags: [Attachments]
+      summary: Upload attachment file
+      operationId: uploadAttachment
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: link
+          in: query
+          description: >-
+            `true` answers with a link to the attachment instead of an image URL, and stores a
+            picture as uploaded, without compressing it or shortening its name.
+          schema:
+            type: boolean
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Attachment uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+                
+  /api/attachments/{attachmentId}:
+    get:
+      tags: [Attachments]
+      summary: Get attachment metadata
+      operationId: getAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+                
+    delete:
+      tags: [Attachments]
+      summary: Delete attachment
+      operationId: deleteAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Attachment deleted
+          
+  /api/attachments/{attachmentId}/blob:
+    get:
+      tags: [Attachments]
+      summary: Get attachment content
+      operationId: getAttachmentBlob
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: preview
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Attachment content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/attachments/{attachmentId}/references:
+    get:
+      tags: [Attachments]
+      summary: List the places inside an attachment that a link can point at
+      description: >-
+        The twin of `GET /api/notes/{noteId}/references` for an attachment, such as the headings
+        of a PDF, DOCX or ODT file or the entries of an EPUB e-book's table of contents. The ToC
+        cache of an attachment is kept on its note.
+      operationId: getAttachmentReferences
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The targets of the attachment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoteReferences'
+        '400':
+          description: A protected attachment without a protected session
+        '404':
+          description: Attachment not found
+
+  /api/attachments/{attachmentId}/toc:
+    get:
+      tags: [Attachments]
+      summary: Read the ToC cache of an attachment
+      description: The twin of `GET /api/notes/{noteId}/toc` for an attachment.
+      operationId: getAttachmentToc
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The cached table of contents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachedToc'
+    put:
+      tags: [Attachments]
+      summary: Save the table of contents that the viewer of an attachment read
+      description: The twin of `PUT /api/notes/{noteId}/toc` for an attachment.
+      operationId: saveAttachmentToc
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientToc'
+      responses:
+        '200':
+          description: The saved cache
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachedToc'
+        '400':
+          description: A malformed table of contents, or one the server does not take
+        '404':
+          description: Attachment not found
+        '409':
+          description: The attachment has another blob than the one the viewer read (reason `changed`)
+
+  /api/attachments/{attachmentId}/toc/build:
+    post:
+      tags: [Attachments]
+      summary: Build the ToC cache of an attachment
+      description: The twin of `POST /api/notes/{noteId}/toc/build` for an attachment.
+      operationId: buildAttachmentToc
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The table of contents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CachedToc'
+        '409':
+          description: The attachment changed during two builds in a row
+
+  /api/attachments/{attachmentId}/rename:
+    put:
+      tags: [Attachments]
+      summary: Rename attachment
+      operationId: renameAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+      responses:
+        '204':
+          description: Attachment renamed
+          
+  /api/attachments/{attachmentId}/convert-to-note:
+    post:
+      tags: [Attachments, Notes]
+      summary: Convert attachment to note
+      operationId: convertAttachmentToNote
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment converted to note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/attachments/{attachmentId}/file:
+    put:
+      tags: [Attachments]
+      summary: Update attachment file
+      operationId: updateAttachmentFile
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Attachment file updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileUploaded'
+          
+  /api/attachments/{attachmentId}/open:
+    get:
+      tags: [Attachments]
+      summary: Open attachment
+      operationId: openAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/expectedBlobId'
+      responses:
+        '200':
+          description: Attachment content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '409':
+          description: The attachment holds another blob than `blobId`
+                
+  /api/attachments/download/{attachmentId}:
+    get:
+      tags: [Attachments]
+      summary: Download attachment
+      operationId: downloadAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment content
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="document.pdf"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/attachments/{attachmentId}/download:
+    get:
+      tags: [Attachments]
+      summary: Download attachment (alternative path)
+      operationId: downloadAttachmentAlt
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment content
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="document.pdf"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+
+  /api/attachments/{attachmentId}/all:
+    get:
+      tags: [Attachments]
+      summary: Get all attachment information
+      operationId: getAllAttachmentInfo
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attachmentId:
+                    type: string
+                  title:
+                    type: string
+                  mime:
+                    type: string
+                  isProtected:
+                    type: boolean
+                  position:
+                    type: integer
+                  contentLength:
+                    type: integer
+                  ownerId:
+                    type: string
+                  dateCreated:
+                    type: string
+                    format: date-time
+                  dateModified:
+                    type: string
+                    format: date-time
+
+  /api/attachments/{attachmentId}/save-to-tmp-dir:
+    post:
+      tags: [Attachments]
+      summary: Save attachment to temporary directory
+      operationId: saveAttachmentToTmpDir
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tmpPath:
+                    type: string
+                    description: Path to temporary file
+                  success:
+                    type: boolean
+                    
+  /api/attachments/{attachmentId}/upload-modified-file:
+    post:
+      tags: [Attachments]
+      summary: Upload modified attachment file
+      operationId: uploadModifiedAttachmentFile
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Modified file uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  # Revisions
+  /api/notes/{noteId}/revisions:
+    get:
+      tags: [Revisions]
+      summary: Get note revisions
+      operationId: getNoteRevisions
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note revisions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Revision'
+                  
+    delete:
+      tags: [Revisions]
+      summary: Erase all note revisions
+      operationId: eraseNoteRevisions
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '204':
+          description: Revisions erased
+
+  /api/notes/{noteId}/revisions/draft:
+    post:
+      tags: [Revisions]
+      summary: Keep unsaved changes as a revision
+      description: >-
+        Keeps the changes that an editor could not save, after a conflict or a conversion of the
+        note, as a revision in the format they were written in, with their attachment edits written
+        into the copies of the attachments. A draft of an excerpt is put into `fragment.base.note`,
+        the note as its editor read it, not as it is now. Without a `base`, or where that note no
+        longer holds the blocks with the hash `fragment.base.hash`, the revision holds the blocks
+        alone, with the source `fragment`, and cannot be restored. A repeated request with the same
+        `revisionId` makes one revision. A note that keeps no revisions keeps no draft.
+      operationId: saveDraftRevision
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revisionId, type, mime]
+              properties:
+                revisionId:
+                  type: string
+                  description: Drawn by the client once for each draft
+                type:
+                  type: string
+                mime:
+                  type: string
+                content:
+                  type: string
+                  description: The content of the whole note; or `fragment`
+                fragment:
+                  type: object
+                  required: [content, block]
+                  description: The edited blocks of an excerpt, and the range they replace
+                  properties:
+                    content:
+                      type: string
+                    block:
+                      type: string
+                    base:
+                      type: object
+                      required: [note, hash]
+                      description: The note that the blocks were read from
+                      properties:
+                        note:
+                          type: string
+                          description: >-
+                            The content of the whole note, as the editor last read or saved it
+                        hash:
+                          type: string
+                          description: The hash of the blocks of the range in `note`
+                attachments:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SavedAttachmentRow'
+      responses:
+        '200':
+          description: The revision of the draft
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revisionId, isKept, isFragment]
+                properties:
+                  revisionId:
+                    type: string
+                  isKept:
+                    type: boolean
+                    description: Whether the note keeps the revision
+                  isFragment:
+                    type: boolean
+                    description: Whether the revision holds the blocks alone
+        '400':
+          description: >-
+            A malformed draft, a revision ID of another note, or a note whose content is not
+            available
+        '404':
+          description: Note not found
+
+  /api/revisions/{revisionId}:
+    get:
+      tags: [Revisions]
+      summary: Get revision details
+      operationId: getRevision
+      parameters:
+        - name: revisionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revision details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Revision'
+                
+    delete:
+      tags: [Revisions]
+      summary: Erase revision
+      operationId: eraseRevision
+      parameters:
+        - name: revisionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Revision erased
+          
+  /api/revisions/{revisionId}/blob:
+    get:
+      tags: [Revisions]
+      summary: Get revision content
+      operationId: getRevisionBlob
+      parameters:
+        - name: revisionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: preview
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Revision content
+          content:
+            text/html:
+              schema:
+                type: string
+            text/plain:
+              schema:
+                type: string
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/revisions/{revisionId}/restore:
+    post:
+      tags: [Revisions, Notes]
+      summary: Restore revision
+      operationId: restoreRevision
+      parameters:
+        - name: revisionId
+          in: path
+          required: true
+          schema:
+            type: string
+      description: >-
+        Restores the revision as the content of its note, with its attachments, and the links and
+        relations of that content.
+      responses:
+        '204':
+          description: Revision restored, or there is no revision of that ID
+        '400':
+          description: A revision of the source `fragment`, which holds blocks of the note alone
+
+  /api/revisions/{revisionId}/download:
+    get:
+      tags: [Revisions]
+      summary: Download revision
+      operationId: downloadRevision
+      parameters:
+        - name: revisionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Revision content
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/revisions/erase-all-excess-revisions:
+    post:
+      tags: [Revisions]
+      summary: Cleanup old revisions
+      operationId: eraseExcessRevisions
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                snapshotsToKeep:
+                  type: integer
+                  minimum: -1
+                  description: >
+                    Snapshots to keep per note, standing in for the revisionSnapshotNumberLimit
+                    option. -1 keeps every snapshot, 0 keeps none. Omitted, the option applies.
+                    A note carrying a valid #versioningLimit follows its own label instead.
+                keepNamedSnapshots:
+                  type: boolean
+                  description: >
+                    Spare named snapshots (those with a description) from erasure and leave them out
+                    of the count, so the limit governs the automatic snapshots alone.
+      responses:
+        '200':
+          description: Excess revisions erased
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  erasedCount:
+                    type: integer
+        '400':
+          description: Invalid options
+          
+  /api/edited-notes/{date}:
+    get:
+      tags: [Revisions]
+      summary: Get notes edited on date
+      operationId: getEditedNotes
+      parameters:
+        - name: date
+          in: path
+          required: true
+          schema:
+            type: string
+            format: date
+            example: '2024-01-15'
+      responses:
+        '200':
+          description: Edited notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Note'
+
+  # Search
+  /api/search:
+    get:
+      tags: [Search]
+      summary: Full text search
+      operationId: search
+      parameters:
+        - name: searchString
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchResult'
+        '400':
+          description: Missing or empty search string
+
+  /api/quick-search:
+    get:
+      tags: [Search]
+      summary: Quick search with highlighting
+      operationId: quickSearch
+      parameters:
+        - name: searchString
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Quick search results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchResult'
+        '400':
+          description: Missing or empty search string
+
+  /api/search-note/{noteId}:
+    get:
+      tags: [Search]
+      summary: Execute search note
+      operationId: executeSearchNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SearchResult'
+                  
+  /api/search-and-execute-note/{noteId}:
+    post:
+      tags: [Search, Scripting]
+      summary: Search and execute actions
+      operationId: searchAndExecute
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Execution results
+          
+  /api/search-related:
+    post:
+      tags: [Search]
+      summary: Find related notes by attributes
+      operationId: searchRelated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Attribute'
+      responses:
+        '200':
+          description: Related notes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    description: Distinct notes matching, counted before the twenty-result cap.
+                  results:
+                    type: array
+                    description: At most twenty, name-and-value matches ahead of name-only ones.
+                    items:
+                      type: object
+                      properties:
+                        notePathArray:
+                          type: array
+                          description: Note IDs from the root down to the matched note.
+                          items:
+                            type: string
+                        score:
+                          type: number
+                          description: Search relevance, higher is better.
+                      required: [notePathArray, score]
+                required: [count, results]
+                  
+  /api/search-templates:
+    get:
+      tags: [Search]
+      summary: Search template notes
+      operationId: searchTemplates
+      responses:
+        '200':
+          description: Template notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Note'
+                  
+  /api/autocomplete:
+    get:
+      tags: [Search]
+      summary: Get autocomplete suggestions
+      operationId: autocomplete
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: fastSearch
+          in: query
+          schema:
+            type: boolean
+        - name: activeNoteId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Autocomplete suggestions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - notePath
+                    - noteTitle
+                    - notePathTitle
+                    - icon
+                  properties:
+                    noteId:
+                      type: string
+                      example: "_help_gcI7RPbaNSh3"
+                    notePath:
+                      type: string
+                      example: "root/_hidden/_help/_help_CdNpE2pqjmI6/_help_yIhgI5H7A2Sm/_help_4Gn3psZKsfSm/_help_gcI7RPbaNSh3"
+                    noteTitle:
+                      type: string
+                      example: "Analog Watch"
+                    notePathTitle:
+                      type: string
+                      example: "Hidden Notes › User Guide › Scripting › Frontend Basics › Launch Bar Widgets › Analog Watch"
+                    highlightedNotePathTitle:
+                      type: string
+                      example: "Hidden Notes › User Guide › Scripting › Frontend Basics › Launch Bar Widgets › Analog <b>Wat</b>ch"
+                    highlightedNoteTitle:
+                      type: string
+                      example: "Analog <b>Wat</b>ch"
+                    highlightedParentPathTitle:
+                      type: string
+                      example: "Hidden Notes › User Guide › Scripting › Frontend Basics › Launch Bar Widgets"
+                    contentSnippet:
+                      type: string
+                      example: "This is a more intricate example of a basic widget, which displays an analog watch in the launch bar."
+                    highlightedContentSnippet:
+                      type: string
+                      example: "This is a more intricate example of a basic widget, which displays an analog <b>wat</b>ch in the launch bar."
+                    contentSnippetTruncated:
+                      type: boolean
+                      example: true
+                    attributeSnippet:
+                      type: string
+                      example: ""
+                    matchedTerms:
+                      type: array
+                      items:
+                        type: string
+                      example:
+                        - "wat"
+                    icon:
+                      type: string
+                      example: "tn-icon bx bx-file"
+
+  /api/similar-notes/{noteId}:
+    get:
+      tags: [Search]
+      summary: Find similar notes
+      operationId: findSimilarNotes
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Similar notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    noteId:
+                      type: string
+                    title:
+                      type: string
+                    similarity:
+                      type: number
+
+  # Images
+  /api/images/{noteId}/{filename}:
+    get:
+      tags: [Notes]
+      summary: Get image from note
+      operationId: getNoteImage
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Image content
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+                
+  /api/images/{noteId}:
+    put:
+      tags: [Notes]
+      summary: Update image note
+      operationId: updateImageNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+      responses:
+        '204':
+          description: Image updated
+          
+  /api/attachments/{attachmentId}/image/{filename}:
+    get:
+      tags: [Attachments]
+      summary: Get attached image
+      operationId: getAttachmentImage
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Image content
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+                
+  /api/revisions/{revisionId}/image/{filename}:
+    get:
+      tags: [Revisions]
+      summary: Get image from revision
+      operationId: getRevisionImage
+      parameters:
+        - name: revisionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Image content
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+
+  # Import/Export
+  /api/branches/{branchId}/export/{type}/{format}/{taskId}:
+    get:
+      tags: [Import/Export]
+      summary: Export branch
+      operationId: exportBranch
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [subtree, single]
+        - name: format
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [html, markdown, opml]
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Exported content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                
+  /api/notes/{parentNoteId}/notes-import:
+    post:
+      tags: [Import/Export]
+      summary: Import notes
+      operationId: importNotes
+      parameters:
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+                safeImport:
+                  type: boolean
+                shrinkImages:
+                  type: boolean
+                textImportedAsText:
+                  type: boolean
+                codeImportedAsCode:
+                  type: boolean
+                explodeArchives:
+                  type: boolean
+                replaceUnderscoresWithSpaces:
+                  type: boolean
+      responses:
+        '200':
+          description: Import results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  noteId:
+                    type: string
+                  note:
+                    $ref: '#/components/schemas/Note'
+                    
+  /api/notes/{parentNoteId}/attachments-import:
+    post:
+      tags: [Import/Export, Attachments]
+      summary: Import attachments
+      operationId: importAttachments
+      parameters:
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+      responses:
+        '200':
+          description: Import results
+
+  /api/ocr/process-note/{noteId}:
+    post:
+      tags: [OCR]
+      summary: Process OCR for a specific note
+      operationId: ocrProcessNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language:
+                  type: string
+                  description: >
+                    Tesseract language code to use (e.g. 'eng', 'fra', 'deu', 'eng+fra').
+                    If omitted, the language is resolved automatically from the note's language label,
+                    the enabled content languages, or the UI locale.
+                forceReprocess:
+                  type: boolean
+                  description: Force reprocessing even if OCR already exists
+                  default: false
+      responses:
+        '200':
+          description: OCR processing completed successfully
+        '400':
+          description: Bad request - unsupported file type
+        '404':
+          description: Note not found
+        '500':
+          description: Internal server error
+
+  /api/ocr/process-attachment/{attachmentId}:
+    post:
+      tags: [OCR]
+      summary: Process OCR for a specific attachment
+      operationId: ocrProcessAttachment
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: ID of the attachment to process
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language:
+                  type: string
+                  description: >
+                    Tesseract language code to use (e.g. 'eng', 'fra', 'deu', 'eng+fra').
+                    If omitted, the language is resolved automatically from the owner note's language label,
+                    the enabled content languages, or the UI locale.
+                forceReprocess:
+                  type: boolean
+                  description: Force reprocessing even if OCR already exists
+                  default: false
+      responses:
+        '200':
+          description: OCR processing completed successfully
+        '400':
+          description: Bad request - unsupported file type
+        '404':
+          description: Attachment not found
+        '500':
+          description: Internal server error
+
+  /api/ocr/batch-process:
+    post:
+      tags: [OCR]
+      summary: Process OCR for all images without existing OCR results
+      operationId: ocrBatchProcess
+      responses:
+        '200':
+          description: Batch processing initiated successfully
+        '400':
+          description: Bad request - OCR disabled or already processing
+        '500':
+          description: Internal server error
+
+  /api/ocr/batch-progress:
+    get:
+      tags: [OCR]
+      summary: Get batch OCR processing progress
+      operationId: ocrBatchProgress
+      responses:
+        '200':
+          description: Batch processing progress information
+        '500':
+          description: Internal server error
+
+  # Options
+  /api/options:
+    get:
+      tags: [Configuration]
+      summary: Get system options
+      operationId: getOptions
+      responses:
+        '200':
+          description: System options
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                  
+    put:
+      tags: [Configuration]
+      summary: Update multiple options
+      operationId: updateOptions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
+      responses:
+        '204':
+          description: Options updated
+          
+  /api/options/{name}/{value}:
+    put:
+      tags: [Configuration]
+      summary: Update single option
+      operationId: updateOption
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: value
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Option updated
+          
+  /api/options/user-themes:
+    get:
+      tags: [Configuration]
+      summary: Get user-defined themes
+      operationId: getUserThemes
+      responses:
+        '200':
+          description: User themes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    label:
+                      type: string
+                      
+  /api/options/locales:
+    get:
+      tags: [Configuration]
+      summary: Get supported locales
+      operationId: getLocales
+      responses:
+        '200':
+          description: Supported locales
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    code:
+                      type: string
+                    name:
+                      type: string
+
+  # Password management
+  /api/password/change:
+    post:
+      tags: [Security]
+      summary: Change password
+      operationId: changePassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                current_password:
+                  type: string
+                  format: password
+                new_password:
+                  type: string
+                  format: password
+      responses:
+        '204':
+          description: Password changed
+          
+  /api/password/reset:
+    post:
+      tags: [Security]
+      summary: Reset password (destructive)
+      operationId: resetPassword
+      parameters:
+        - name: really
+          in: query
+          required: true
+          schema:
+            type: string
+            example: yesIReallyWantToResetMyPassword
+      responses:
+        '204':
+          description: Password reset
+
+  # Sync
+  /api/sync/test:
+    post:
+      tags: [Sync]
+      summary: Test sync connection
+      operationId: testSync
+      responses:
+        '200':
+          description: Sync test results
+          
+  /api/sync/now:
+    post:
+      tags: [Sync]
+      summary: Trigger sync now
+      operationId: syncNow
+      responses:
+        '200':
+          description: Sync started
+          
+  /api/sync/check:
+    get:
+      tags: [Sync]
+      summary: Get sync status
+      operationId: checkSync
+      responses:
+        '200':
+          description: Sync status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  synced:
+                    type: boolean
+                  lastSyncedPush:
+                    type: string
+                    format: date-time
+                  lastSyncedPull:
+                    type: string
+                    format: date-time
+                    
+  /api/sync/changed:
+    get:
+      tags: [Sync]
+      summary: Get sync changes
+      operationId: getSyncChanges
+      parameters:
+        - name: instanceId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: lastEntityChangeId
+          in: query
+          required: true
+          schema:
+            type: integer
+        - name: logMarkerId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: maxBlobContentSize
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: If set, blob rows whose content exceeds this many bytes are returned with empty content; the entity_change metadata (including its hash) is unaffected.
+      responses:
+        '200':
+          description: Sync changes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entityChanges:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EntityChange'
+                  lastEntityChangeId:
+                    type: integer
+                    description: If `outstandingPullCount > 0`, pass this as parameter in your next request to continue.
+                  outstandingPullCount:
+                    type: integer
+                    description: Number of changes not yet returned by the remote.
+                    
+  /api/sync/update:
+    put:
+      tags: [Sync]
+      summary: Push sync changes
+      description: "Basic usage: set `pageCount = 1`, `pageIndex = 0`, and omit `requestId`. Supply your entity changes in the request body."
+      operationId: pushSyncChanges
+      parameters:
+        - name: logMarkerId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: pageCount
+          in: header
+          required: true
+          schema:
+            type: integer
+        - name: pageIndex
+          in: header
+          required: true
+          schema:
+            type: integer
+        - name: requestId
+          in: header
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                instanceId:
+                  type: string
+                entities:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/EntityChange'
+      responses:
+        '200':
+          description: Changes processed
+          
+  /api/sync/finished:
+    post:
+      tags: [Sync]
+      summary: Mark sync as finished
+      operationId: finishSync
+      responses:
+        '204':
+          description: Sync finished
+          
+  /api/sync/stats:
+    get:
+      tags: [Sync]
+      summary: Get sync statistics
+      operationId: getSyncStats
+      security: []
+      responses:
+        '200':
+          description: Sync statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  initialized:
+                    type: boolean
+                  stats:
+                    type: object
+                    
+  /api/sync/fill-entity-changes:
+    post:
+      tags: [Sync]
+      summary: Fill entity changes
+      operationId: fillEntityChanges
+      responses:
+        '204':
+          description: Entity changes filled
+          
+  /api/sync/force-full-sync:
+    post:
+      tags: [Sync]
+      summary: Force full sync
+      operationId: forceFullSync
+      responses:
+        '204':
+          description: Full sync forced
+          
+  /api/sync/check-entity-changes:
+    post:
+      tags: [Sync]
+      summary: Check entity changes consistency
+      operationId: checkEntityChanges
+      responses:
+        '200':
+          description: Consistency check results
+          
+  /api/sync/queue-sector/{entityName}/{sector}:
+    post:
+      tags: [Sync]
+      summary: Queue sector for sync
+      operationId: queueSyncSector
+      parameters:
+        - name: entityName
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: sector
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Sector queued
+
+  # Scripting
+  /api/script/exec:
+    post:
+      tags: [Scripting]
+      summary: Execute script
+      operationId: executeScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [script]
+              properties:
+                script:
+                  type: string
+                params:
+                  type: array
+                  items:
+                    type: string
+                startNoteId:
+                  type: string
+                currentNoteId:
+                  type: string
+                originEntityName:
+                  type: string
+                originEntityId:
+                  type: string
+                transactional:
+                  type: boolean
+      responses:
+        '200':
+          description: Script execution results
+          content:
+            application/json:
+              schema:
+                type: object
+                
+  /api/script/run/{noteId}:
+    post:
+      tags: [Scripting]
+      summary: Run script note
+      operationId: runScriptNote
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Script execution results
+          
+  /api/script/startup:
+    get:
+      tags: [Scripting]
+      summary: Get startup script bundles
+      operationId: getStartupScripts
+      parameters:
+        - name: mobile
+          in: query
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Startup scripts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScriptBundle'
+                  
+  /api/script/widgets:
+    get:
+      tags: [Scripting]
+      summary: Get widget script bundles
+      operationId: getWidgetScripts
+      responses:
+        '200':
+          description: Widget scripts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScriptBundle'
+                  
+  /api/script/bundle/{noteId}:
+    post:
+      tags: [Scripting]
+      summary: Get script bundle for note
+      operationId: getScriptBundle
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Script bundle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptBundle'
+                
+  /api/script/relation/{noteId}/{relationName}:
+    get:
+      tags: [Scripting]
+      summary: Get relation script bundles
+      operationId: getRelationScripts
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+        - name: relationName
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Relation scripts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScriptBundle'
+
+  # Database
+  /api/sql/schema:
+    get:
+      tags: [Database]
+      summary: Get database schema
+      operationId: getDatabaseSchema
+      responses:
+        '200':
+          description: Database schema
+          content:
+            text/plain:
+              schema:
+                type: string
+                
+  /api/sql/execute/{noteId}:
+    post:
+      tags: [Database]
+      summary: Execute SQL from note
+      operationId: executeSql
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: SQL execution results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  
+  /api/database/backup-database:
+    post:
+      tags: [Database]
+      summary: Create database backup
+      operationId: backupDatabase
+      responses:
+        '204':
+          description: Backup created
+          
+  /api/database/backups:
+    get:
+      tags: [Database]
+      summary: List existing backups
+      operationId: listBackups
+      responses:
+        '200':
+          description: Backup list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  backupFolderPath:
+                    type: string
+                    nullable: true
+                    description: Directory where the backups are stored, or null if there is no user-accessible location.
+                  backups:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fileName:
+                          type: string
+                        filePath:
+                          type: string
+                        mtime:
+                          type: string
+                          format: date-time
+                        fileSize:
+                          type: integer
+                          description: Size of the backup file, in bytes.
+                  
+  /api/database/vacuum-database:
+    post:
+      tags: [Database]
+      summary: Vacuum database
+      operationId: vacuumDatabase
+      responses:
+        '204':
+          description: Database vacuumed
+          
+  /api/database/anonymize/{type}:
+    post:
+      tags: [Database]
+      summary: Anonymize database
+      operationId: anonymizeDatabase
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [save-as-file, save-and-send]
+      responses:
+        '200':
+          description: Anonymization results
+          
+  /api/database/anonymized-databases:
+    get:
+      tags: [Database]
+      summary: List anonymized databases
+      operationId: listAnonymizedDatabases
+      responses:
+        '200':
+          description: Anonymized database list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anonymizedFolderPath:
+                    type: string
+                    description: Directory where the anonymized databases are stored.
+                  databases:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        fileName:
+                          type: string
+                        filePath:
+                          type: string
+                        mtime:
+                          type: string
+                          format: date-time
+                        fileSize:
+                          type: integer
+                          description: Size of the anonymized database file, in bytes.
+
+  /api/database/anonymized/download:
+    get:
+      tags: [Database]
+      summary: Download an anonymized database file
+      description: Only files inside the anonymized database directory can be downloaded; any other path is refused with 403.
+      operationId: downloadAnonymizedDatabase
+      parameters:
+        - name: filePath
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Anonymized database file
+          content:
+            application/x-sqlite3:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Missing filePath
+        '403':
+          description: Path not allowed
+        '404':
+          description: File not found
+
+
+  /api/database/find-and-fix-consistency-issues:
+    post:
+      tags: [Database]
+      summary: Fix consistency issues
+      operationId: fixConsistencyIssues
+      responses:
+        '200':
+          description: Consistency check results
+          
+  /api/database/check-integrity:
+    get:
+      tags: [Database]
+      summary: Check database integrity
+      operationId: checkIntegrity
+      responses:
+        '200':
+          description: Integrity check results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: string
+
+  # System
+  /api/metrics:
+    get:
+      tags: [Utilities]
+      summary: Get system metrics
+      operationId: getMetrics
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [prometheus, json]
+            default: prometheus
+          description: Response format - 'prometheus' (default) for Prometheus text format, 'json' for JSON
+      responses:
+        '200':
+          description: Instance metrics
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: |
+                  # HELP trilium_info Trilium instance information
+                  # TYPE trilium_info gauge
+                  trilium_info{version="0.91.6",db_version="231",node_version="v18.17.0"} 1 1701432000
+ 
+                  # HELP trilium_notes_total Total number of notes including deleted
+                  # TYPE trilium_notes_total gauge
+                  trilium_notes_total 1234 1701432000
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: object
+                    properties:
+                      app:
+                        type: string
+                        example: "0.91.6"
+                      db:
+                        type: integer
+                        example: 231
+                      node:
+                        type: string
+                        example: "v18.17.0"
+                      sync:
+                        type: integer
+                        example: 35
+                      buildDate:
+                        type: string
+                        example: "2024-09-07T18:36:34Z"
+                      buildRevision:
+                        type: string
+                        example: "7c0d6930fa8f20d269dcfbcbc8f636a25f6bb9a7"
+                  database:
+                    type: object
+                    properties:
+                      totalNotes:
+                        type: integer
+                        example: 1234
+                      deletedNotes:
+                        type: integer
+                        example: 56
+                      activeNotes:
+                        type: integer
+                        example: 1178
+                      protectedNotes:
+                        type: integer
+                        example: 23
+                      totalAttachments:
+                        type: integer
+                        example: 89
+                      deletedAttachments:
+                        type: integer
+                        example: 5
+                      activeAttachments:
+                        type: integer
+                        example: 84
+                      totalRevisions:
+                        type: integer
+                        example: 567
+                      totalBranches:
+                        type: integer
+                        example: 1200
+                      totalAttributes:
+                        type: integer
+                        example: 345
+                      totalBlobs:
+                        type: integer
+                        example: 678
+                      totalEtapiTokens:
+                        type: integer
+                        example: 3
+                      totalRecentNotes:
+                        type: integer
+                        example: 50
+                  noteTypes:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    example:
+                      text: 800
+                      code: 200
+                      image: 100
+                      file: 50
+                  attachmentTypes:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    example:
+                      "image/png": 45
+                      "image/jpeg": 30
+                      "application/pdf": 14
+                  statistics:
+                    type: object
+                    properties:
+                      oldestNote:
+                        type: [string, 'null']
+                        example: "2020-01-01T00:00:00.000Z"
+                      newestNote:
+                        type: [string, 'null']
+                        example: "2024-12-01T12:00:00.000Z"
+                      lastModified:
+                        type: [string, 'null']
+                        example: "2024-12-01T11:30:00.000Z"
+                      databaseSizeBytes:
+                        type: [integer, 'null']
+                        example: 52428800
+                  timestamp:
+                    type: string
+                    example: "2024-12-01T12:00:00.000Z"
+        '400':
+          description: Invalid format parameter
+        '500':
+          description: Error collecting metrics
+
+  /api/system-checks:
+    get:
+      tags: [Utilities]
+      summary: Run system diagnostics
+      operationId: runSystemChecks
+      responses:
+        '200':
+          description: System check results
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    status:
+                      type: string
+                      enum: [pass, fail]
+                    message:
+                      type: string
+                      
+  /api/health-check:
+    get:
+      tags: [Utilities]
+      summary: Health check endpoint
+      operationId: healthCheck
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: OK
+                
+  /api/backend-log:
+    get:
+      tags: [Utilities]
+      summary: Get backend log
+      operationId: getBackendLog
+      responses:
+        '200':
+          description: Backend log entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    timestamp:
+                      type: string
+                      format: date-time
+                    level:
+                      type: string
+                    message:
+                      type: string
+
+  # Bulk operations
+  /api/bulk-action/execute:
+    post:
+      tags: [Notes]
+      summary: Execute bulk action
+      operationId: executeBulkAction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                noteIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Bulk action results
+          
+  /api/bulk-action/affected-notes:
+    post:
+      tags: [Notes]
+      summary: Get affected notes count
+      operationId: getAffectedNotesCount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                noteIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Affected notes count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    
+  /api/delete-notes-preview:
+    post:
+      tags: [Notes]
+      summary: Preview note deletion
+      operationId: previewNoteDeletion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                branchIdsToDelete:
+                  type: array
+                  items:
+                    type: string
+                deleteAllClones:
+                  type: boolean
+      responses:
+        '200':
+          description: Deletion preview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notesToDelete:
+                    type: array
+                    items:
+                      type: string
+                      
+  /api/notes/erase-deleted-notes-now:
+    post:
+      tags: [Notes]
+      summary: Erase deleted notes
+      operationId: eraseDeletedNotes
+      responses:
+        '204':
+          description: Deleted notes erased
+          
+  /api/notes/erase-unused-attachments-now:
+    post:
+      tags: [Attachments]
+      summary: Erase unused attachments
+      operationId: eraseUnusedAttachments
+      responses:
+        '204':
+          description: Unused attachments erased
+
+  # Special notes
+  /api/special-notes/inbox/{date}:
+    get:
+      tags: [Special Notes]
+      summary: Get/create inbox note
+      operationId: getInboxNote
+      parameters:
+        - name: date
+          in: path
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Inbox note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/inbox-target:
+    get:
+      tags: [Special Notes]
+      summary: Resolve where an inbox capture would go
+      description: >
+        Reports the destination `/api/special-notes/inbox/{date}` would use, without creating
+        anything. Honours the hoisted note, read from the `trilium-hoisted-note-id` header.
+      operationId: getInboxTarget
+      responses:
+        '200':
+          description: The resolved destination
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kind]
+                properties:
+                  kind:
+                    type: string
+                    enum: [inbox, workspaceInbox, workspaceRoot, dayNote, root]
+                    description: >
+                      Which rule decided the destination. `dayNote` names no note, because the
+                      day note is created when the capture happens.
+                  noteId:
+                    type: string
+                    description: Absent for `dayNote`.
+                  title:
+                    type: string
+                    description: Absent for `dayNote`.
+
+  /api/special-notes/days/{date}:
+    get:
+      tags: [Special Notes]
+      summary: Get/create day note
+      operationId: getDayNote
+      parameters:
+        - name: date
+          in: path
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Day note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/weeks/{week}:
+    get:
+      tags: [Special Notes]
+      summary: Get/create week note
+      operationId: getWeekNote
+      parameters:
+        - name: week
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^\d{4}-\d{2}$
+            example: '2024-03'
+      responses:
+        '200':
+          description: Week note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/months/{month}:
+    get:
+      tags: [Special Notes]
+      summary: Get/create month note
+      operationId: getMonthNote
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^\d{4}-\d{2}$
+            example: '2024-01'
+      responses:
+        '200':
+          description: Month note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/years/{year}:
+    get:
+      tags: [Special Notes]
+      summary: Get/create year note
+      operationId: getYearNote
+      parameters:
+        - name: year
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^\d{4}$
+            example: '2024'
+      responses:
+        '200':
+          description: Year note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/sql-console:
+    post:
+      tags: [Special Notes, Database]
+      summary: Create SQL console note
+      operationId: createSqlConsole
+      responses:
+        '201':
+          description: SQL console created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/search-note:
+    post:
+      tags: [Special Notes, Search]
+      summary: Create search note
+      operationId: createSearchNote
+      responses:
+        '201':
+          description: Search note created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/launchers/{parentNoteId}/{launcherType}:
+    post:
+      tags: [Special Notes]
+      summary: Create launcher
+      operationId: createLauncher
+      parameters:
+        - name: parentNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: launcherType
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Launcher created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/notes-for-month/{month}:
+    get:
+      tags: [Special Notes]
+      summary: Get notes for specific month
+      operationId: getNotesForMonth
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "2024-03"
+      responses:
+        '200':
+          description: Notes for the month
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Note'
+                  
+  /api/special-notes/quarters/{quarter}:
+    get:
+      tags: [Special Notes]
+      summary: Get quarter note
+      operationId: getQuarter
+      parameters:
+        - name: quarter
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "2024-Q1"
+      responses:
+        '200':
+          description: Quarter note
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/week-first-day/{date}:
+    get:
+      tags: [Special Notes]
+      summary: Get first day of week for date
+      operationId: getWeekFirstDay
+      parameters:
+        - name: date
+          in: path
+          required: true
+          schema:
+            type: string
+            format: date
+            example: "2024-03-15"
+      responses:
+        '200':
+          description: First day of week
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date:
+                    type: string
+                    format: date
+                    
+  /api/special-notes/launchers/{noteId}/reset:
+    post:
+      tags: [Special Notes]
+      summary: Reset launcher note
+      operationId: resetLauncher
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Launcher reset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/save-search-note:
+    post:
+      tags: [Special Notes]
+      summary: Save search note
+      operationId: saveSearchNote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query:
+                  type: string
+                title:
+                  type: string
+      responses:
+        '201':
+          description: Search note saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/save-sql-console:
+    post:
+      tags: [Special Notes]
+      summary: Save SQL console note
+      operationId: saveSqlConsole
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sql:
+                  type: string
+                title:
+                  type: string
+      responses:
+        '201':
+          description: SQL console saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/special-notes/api-script-launcher:
+    put:
+      tags: [Special Notes]
+      summary: Update API script launcher
+      operationId: updateApiScriptLauncher
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  description: Script code
+      responses:
+        '200':
+          description: API script launcher updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+
+  # Maps
+  /api/note-map/{noteId}/tree:
+    post:
+      tags: [Visualization]
+      summary: Get tree map
+      operationId: getTreeMap
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Tree map data
+          content:
+            application/json:
+              schema:
+                type: object
+                
+  /api/note-map/{noteId}/link:
+    post:
+      tags: [Visualization]
+      summary: Get link map
+      operationId: getLinkMap
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Link map data
+          content:
+            application/json:
+              schema:
+                type: object
+                
+  /api/note-map/{noteId}/backlinks:
+    get:
+      tags: [Visualization]
+      summary: Get backlinks
+      operationId: getBacklinks
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Backlinks
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    noteId:
+                      type: string
+                    title:
+                      type: string
+                      
+  /api/note-map/{noteId}/backlink-count:
+    get:
+      tags: [Visualization]
+      summary: Get backlink count for note
+      operationId: getBacklinkCount
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Backlink count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    description: Number of backlinks to this note
+                      
+  /api/relation-map:
+    post:
+      tags: [Visualization]
+      summary: Get relation map data
+      operationId: getRelationMap
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                noteId:
+                  type: string
+                maxDepth:
+                  type: integer
+                excludeArchived:
+                  type: boolean
+      responses:
+        '200':
+          description: Relation map data
+          content:
+            application/json:
+              schema:
+                type: object
+
+  # External integrations
+  /api/clipper/handshake:
+    get:
+      tags: [External]
+      summary: Clipper handshake
+      operationId: clipperHandshake
+      responses:
+        '200':
+          description: Handshake successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  protocolVersion:
+                    type: string
+                    
+  /api/clipper/clippings:
+    post:
+      tags: [External]
+      summary: Add web clipping
+      operationId: addClipping
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                content:
+                  type: string
+                url:
+                  type: string
+      responses:
+        '201':
+          description: Clipping created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/clipper/notes:
+    post:
+      tags: [External]
+      summary: Create clipper note
+      operationId: createClipperNote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                content:
+                  type: string
+                parentNoteId:
+                  type: string
+      responses:
+        '201':
+          description: Note created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/clipper/open/{noteId}:
+    post:
+      tags: [External]
+      summary: Open note in clipper
+      operationId: openNoteInClipper
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note opened in clipper
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  url:
+                    type: string
+                    description: URL to open in clipper
+                
+  /api/sender/login:
+    post:
+      tags: [External]
+      summary: Sender login
+      operationId: senderLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                    
+  /api/sender/image:
+    post:
+      tags: [External]
+      summary: Upload image from sender
+      operationId: uploadSenderImage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                upload:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Image uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+                
+  /api/sender/note:
+    post:
+      tags: [External]
+      summary: Save note from sender
+      operationId: saveSenderNote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                content:
+                  type: string
+      responses:
+        '201':
+          description: Note saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+
+  # TOTP/2FA
+  /api/totp/generate:
+    get:
+      tags: [Security]
+      summary: Generate a TOTP secret
+      description: >-
+        Generates a fresh TOTP secret without persisting it. The caller must verify a code for this
+        secret (see `/api/totp/verify`) and commit it (see `/api/totp/enable`) before it becomes active.
+      operationId: generateTotpSecret
+      responses:
+        '200':
+          description: TOTP secret generated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                    description: The bare TOTP secret (for manual entry), or an error message on failure.
+                  url:
+                    type: string
+                    description: The `otpauth://` URL the authenticator expects, rendered as a QR code by the client.
+
+  /api/totp/verify:
+    post:
+      tags: [Security]
+      summary: Verify a generated TOTP secret
+      description: >-
+        Verifies a freshly generated secret against a code the user produced for it, without persisting
+        anything. On success, issues (unpersisted) recovery codes to be shown as the next enrollment step.
+      operationId: verifyTotpSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["secret", "token"]
+              properties:
+                secret:
+                  type: string
+                token:
+                  type: string
+                  description: A TOTP code the user generated for the supplied secret.
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  recoveryCodes:
+                    type: array
+                    description: One-time recovery codes, present only when verification succeeds.
+                    items:
+                      type: string
+
+  /api/totp/enable:
+    post:
+      tags: [Security]
+      summary: Enable TOTP with a verified secret
+      description: >-
+        Commits a verified secret together with its recovery codes, activating TOTP. This is the final
+        enrollment step and the only point at which the secret and recovery codes are persisted.
+      operationId: enableTotp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["secret", "recoveryCodes"]
+              properties:
+                secret:
+                  type: string
+                recoveryCodes:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Result of enabling TOTP
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /api/totp/status:
+    get:
+      tags: [Security]
+      summary: Get TOTP status
+      operationId: getTotpStatus
+      responses:
+        '200':
+          description: TOTP status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: boolean
+                    description: Whether TOTP is the active second factor and a secret is set.
+                  set:
+                    type: boolean
+                    description: Whether a TOTP secret is currently stored.
+
+  /api/totp/get:
+    get:
+      tags: [Security]
+      summary: Get the stored TOTP secret
+      description: Returns `null` when no secret is set.
+      operationId: getTotpSecret
+      responses:
+        '200':
+          description: TOTP secret
+          content:
+            application/json:
+              schema:
+                type:
+                  - string
+                  - 'null'
+
+  /api/totp/reset:
+    post:
+      tags: [Security]
+      summary: Reset (disable) TOTP
+      description: Clears the stored TOTP secret and its recovery codes, disabling TOTP.
+      operationId: resetTotp
+      responses:
+        '200':
+          description: Result of resetting TOTP
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /api/totp_recovery/enabled:
+    get:
+      tags: [Security]
+      summary: Check if TOTP recovery codes are set
+      operationId: isTotpRecoveryEnabled
+      responses:
+        '200':
+          description: TOTP recovery status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  keysExist:
+                    type: boolean
+
+  /api/totp_recovery/regenerate:
+    post:
+      tags: [Security]
+      summary: Regenerate TOTP recovery codes
+      description: >-
+        Issues a fresh batch of recovery codes for the already-enrolled TOTP secret, replacing any
+        existing ones, and returns them for one-time display. Refuses when no TOTP secret is set.
+      operationId: regenerateTotpRecoveryCodes
+      responses:
+        '200':
+          description: Generated recovery codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  recoveryCodes:
+                    type: array
+                    description: New recovery codes, present only when regeneration succeeds.
+                    items:
+                      type: string
+
+  /api/totp_recovery/used:
+    get:
+      tags: [Security]
+      summary: Get used TOTP recovery codes
+      description: Returns an empty array if no recovery codes are set, otherwise an object listing each code's status.
+      operationId: getUsedTotpRecoveryCodes
+      responses:
+        '200':
+          description: Recovery code status
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items: {}
+                    description: Empty array when no recovery codes are set.
+                  - type: object
+                    properties:
+                      success:
+                        type: boolean
+                      usedRecoveryCodes:
+                        type: array
+                        description: >-
+                          Per-code status. Each entry is either an ISO timestamp (when the code was
+                          used) or the code's index as a string (when still unused).
+                        items:
+                          type: string
+
+  /api/totp_recovery/verify:
+    post:
+      tags: [Security]
+      summary: Verify a TOTP recovery code
+      operationId: verifyTotpRecoveryCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["recovery_code_guess"]
+              properties:
+                recovery_code_guess:
+                  type: string
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    
+  # ETAPI tokens
+  /api/etapi-tokens:
+    get:
+      tags: [Security]
+      summary: List ETAPI tokens
+      operationId: listEtapiTokens
+      responses:
+        '200':
+          description: ETAPI tokens
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EtapiToken'
+                  
+    post:
+      tags: [Security]
+      summary: Create ETAPI token
+      operationId: createEtapiToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        '201':
+          description: Token created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EtapiToken'
+                
+  /api/etapi-tokens/{etapiTokenId}:
+    patch:
+      tags: [Security]
+      summary: Update ETAPI token
+      operationId: updateEtapiToken
+      parameters:
+        - name: etapiTokenId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Token updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EtapiToken'
+                
+    delete:
+      tags: [Security]
+      summary: Delete ETAPI token
+      operationId: deleteEtapiToken
+      parameters:
+        - name: etapiTokenId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Token deleted
+
+  # Other utilities
+  /api/stats/note-size/{noteId}:
+    get:
+      tags: [Utilities]
+      summary: Get note size
+      operationId: getNoteSize
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Note size
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  size:
+                    type: integer
+                    
+  /api/stats/subtree-size/{noteId}:
+    get:
+      tags: [Utilities]
+      summary: Get subtree size
+      operationId: getSubtreeSize
+      parameters:
+        - $ref: '#/components/parameters/noteId'
+      responses:
+        '200':
+          description: Subtree size
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  size:
+                    type: integer
+                    
+  /api/keyboard-actions:
+    get:
+      tags: [Utilities]
+      summary: Get keyboard actions
+      operationId: getKeyboardActions
+      responses:
+        '200':
+          description: Keyboard actions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    actionName:
+                      type: string
+                    shortcut:
+                      type: string
+                    description:
+                      type: string
+                      
+  /api/keyboard-shortcuts-for-notes:
+    get:
+      tags: [Utilities]
+      summary: Get keyboard shortcuts for notes
+      operationId: getKeyboardShortcutsForNotes
+      responses:
+        '200':
+          description: Keyboard shortcuts for notes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    noteId:
+                      type: string
+                    shortcut:
+                      type: string
+                    title:
+                      type: string
+                      
+  /api/fonts:
+    get:
+      tags: [Utilities]
+      summary: Get font CSS
+      operationId: getFonts
+      responses:
+        '200':
+          description: Font CSS
+          content:
+            text/css:
+              schema:
+                type: string
+                
+  /api/recent-notes:
+    post:
+      tags: [Utilities]
+      summary: Add recent note
+      operationId: addRecentNote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noteId]
+              properties:
+                noteId:
+                  type: string
+      responses:
+        '204':
+          description: Note added to recent
+          
+  /api/recent-changes/{ancestorNoteId}:
+    get:
+      tags: [Utilities]
+      summary: Get recent changes
+      operationId: getRecentChanges
+      parameters:
+        - name: ancestorNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Recent changes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    noteId:
+                      type: string
+                    title:
+                      type: string
+                    dateModified:
+                      type: string
+                      format: date-time
+                      
+  /api/recent-changes/{ancestorNoteId}/note-ids:
+    get:
+      tags: [Utilities]
+      summary: Get recently changed note IDs
+      description: |
+        Returns the IDs of the most recently modified live notes under the ancestor, newest first.
+        Under `root`, notes found only in the hidden subtree are left out.
+      operationId: getRecentlyChangedNoteIds
+      parameters:
+        - name: ancestorNoteId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: true
+          description: The maximum number of note IDs to return.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Note IDs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '400':
+          description: Missing or non-positive limit
+
+  /api/icon-packs.css:
+    get:
+      tags: [Utilities]
+      summary: Get the glyph of every icon
+      description: >-
+        A stylesheet with the `::before` rule that places the character of each icon of each icon
+        pack. The bootstrap data carries the fonts of the packs and links this stylesheet with a
+        `v` parameter derived from its content, so the response can be cached for good. Served
+        without a session, like the bootstrap data that names it on the login screen.
+      operationId: getIconPackGlyphCss
+      security: []
+      parameters:
+        - name: v
+          in: query
+          required: false
+          description: The content version the bootstrap data names; any value returns the current stylesheet
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The glyph rules of the icon packs
+          content:
+            text/css:
+              schema:
+                type: string
+
+  /api/other/icon-registry:
+    get:
+      tags: [Utilities]
+      summary: Get every icon of each icon pack
+      description: >-
+        Lists the icons that the icon picker searches. The bootstrap data names only the icon packs,
+        since the full list runs to over a megabyte with many packs installed.
+      operationId: getIconRegistry
+      responses:
+        '200':
+          description: The icons of each icon pack
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        prefix:
+                          type: string
+                        name:
+                          type: string
+                        icon:
+                          type: string
+                          description: An icon class that identifies the pack
+                        icons:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                                description: The icon's classes, such as `bx bx-star`
+                              terms:
+                                type: array
+                                items:
+                                  type: string
+
+  /api/other/icon-usage:
+    get:
+      tags: [Utilities]
+      summary: Get icon usage statistics
+      operationId: getIconUsage
+      responses:
+        '200':
+          description: Icon usage stats
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: integer
+                  
+  /api/other/render-markdown:
+    post:
+      tags: [Utilities]
+      summary: Render markdown to HTML
+      operationId: renderMarkdown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [markdownContent]
+              properties:
+                markdownContent:
+                  type: string
+      responses:
+        '200':
+          description: Rendered HTML
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/other/to-markdown:
+    post:
+      tags: [Utilities]
+      summary: Renders given HTML to Markdown
+      operationId: toMarkdown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [htmlContent]
+              properties:
+                htmlContent:
+                  type: string
+      responses:
+        '200':
+          description: Rendered Markdown
+          content:
+            text/plain:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    sessionAuth:
+      type: apiKey
+      in: cookie
+      name: trilium.sid
+      description: Session cookie obtained from login
+      
+    tokenAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: API token in format "Bearer {token}"
+      
+  parameters:
+    noteId:
+      name: noteId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: 12-character note ID
+    expectedBlobId:
+      name: blobId
+      in: query
+      required: false
+      schema:
+        type: string
+      description: >-
+        The blob that the caller expects. When the content holds another one, the route answers
+        409 without the content.
+      
+  schemas:
+    Note:
+      type: object
+      required:
+        - noteId
+        - title
+        - type
+        - mime
+        - isProtected
+      properties:
+        noteId:
+          type: string
+          description: 12-character note ID
+          example: ur11rSfHkzeV
+        title:
+          type: string
+          description: Note title
+        type:
+          $ref: '#/components/schemas/NoteType'
+        mime:
+          type: string
+          description: MIME type
+          example: text/html
+        isProtected:
+          type: boolean
+          description: Whether note is protected
+        blobId:
+          type: string
+          description: ID of content blob
+        dateCreated:
+          $ref: '#/components/schemas/DateTime'
+        dateModified:
+          $ref: '#/components/schemas/DateTime'
+        utcDateCreated:
+          $ref: '#/components/schemas/UtcDateTime'
+        utcDateModified:
+          $ref: '#/components/schemas/UtcDateTime'
+          
+    NoteType:
+      type: string
+      enum:
+        - text
+        - code
+        - render
+        - file
+        - image
+        - search
+        - relationMap
+        - book
+        - noteMap
+        - mermaid
+        - canvas
+        - webView
+        - launcher
+        - doc
+        - contentWidget
+        - mindMap
+        - geoMap
+
+    Blob:
+      type: object
+      properties:
+        blobId:
+          type: string
+          example: "8iqMIB8eiY1tPYmElfjm"
+        content:
+          type:
+            - string
+            - 'null'
+          description: "`null` if not text."
+        contentLength:
+          type: integer
+        dateModified:
+          $ref: "#/components/schemas/DateTime"
+        utcDateModified:
+          $ref: "#/components/schemas/UtcDateTime"
+
+    Branch:
+      type: object
+      required:
+        - branchId
+        - noteId
+        - parentNoteId
+        - notePosition
+      properties:
+        branchId:
+          type: string
+          description: Branch ID (parentNoteId_noteId)
+        noteId:
+          type: string
+        parentNoteId:
+          type: string
+        notePosition:
+          type: integer
+        prefix:
+          type: string
+          nullable: true
+        isExpanded:
+          type: boolean
+          
+    Attribute:
+      type: object
+      required:
+        - attributeId
+        - noteId
+        - type
+        - name
+        - value
+      properties:
+        attributeId:
+          type: string
+        noteId:
+          type: string
+        type:
+          type: string
+          enum: [label, relation]
+        name:
+          type: string
+        value:
+          type: string
+        position:
+          type: integer
+        isInheritable:
+          type: boolean
+          
+    Attachment:
+      type: object
+      required:
+        - attachmentId
+        - ownerId
+        - role
+        - mime
+        - title
+      properties:
+        attachmentId:
+          type: string
+        ownerId:
+          type: string
+        role:
+          type: string
+          enum: [image, file]
+        mime:
+          type: string
+        title:
+          type: string
+        blobId:
+          type: string
+        dateModified:
+          $ref: '#/components/schemas/DateTime'
+        utcDateModified:
+          $ref: '#/components/schemas/UtcDateTime'
+
+    Revision:
+      type: object
+      properties:
+        revisionId:
+          type: string
+        noteId:
+          type: string
+        title:
+          type: string
+        type:
+          $ref: '#/components/schemas/NoteType'
+        mime:
+          type: string
+        dateCreated:
+          $ref: '#/components/schemas/DateTime'
+        utcDateCreated:
+          $ref: '#/components/schemas/UtcDateTime'
+          
+    SearchResult:
+      type: object
+      properties:
+        noteId:
+          type: string
+        title:
+          type: string
+        path:
+          type: string
+        score:
+          type: number
+        highlights:
+          type: array
+          items:
+            type: string
+            
+    EntityChange:
+      type: object
+      properties:
+        entityChange:
+          type: object
+          properties:
+            entityName:
+              type: string
+            changeId:
+              type: string
+        entity:
+          type: object
+
+    DateTime:
+     type: string
+     example: "2025-02-14 08:19:59.203+0100"
+
+    UtcDateTime:
+      type: string
+      example: "2025-02-13 07:42:47.698Z"
+      description: "Result of `new Date().toISOString().replace('T', ' ')`"
+
+    Timestamps:
+      type: object
+      properties:
+        dateCreated:
+          $ref: '#/components/schemas/DateTime'
+        dateModified:
+          $ref: '#/components/schemas/DateTime'
+        utcDateCreated:
+          $ref: '#/components/schemas/UtcDateTime'
+        utcDateModified:
+          $ref: '#/components/schemas/UtcDateTime'
+          
+    ReferenceKind:
+      type: string
+      enum: [heading, anchor]
+      description: The kind of a target, which sets how the link lists show it
+      example: heading
+
+    ReferenceParams:
+      type: object
+      additionalProperties:
+        type: string
+      description: The parameters of a link that point at a target, not encoded
+      example:
+        block: eaJkN47U8kI4
+
+    ReferenceTarget:
+      type: object
+      required: [kind, title]
+      properties:
+        kind:
+          $ref: '#/components/schemas/ReferenceKind'
+        title:
+          type: string
+          description: The plain text that the lists show
+          example: Installation
+        level:
+          type: integer
+          minimum: 1
+          description: For a kind that nests, the depth of the target, such as 2 for an `<h2>`
+          example: 2
+        params:
+          $ref: '#/components/schemas/ReferenceParams'
+          description: The link parameters that point at the target; absent while it needs a reference
+
+    NoteReferences:
+      type: object
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReferenceTarget'
+        blobId:
+          type: string
+          description: The blob of the note that the targets were read from
+        pendingToc:
+          $ref: '#/components/schemas/PendingToc'
+
+    PendingToc:
+      type: object
+      required: [format]
+      description: A table of contents that the viewer of the document builds
+      properties:
+        format:
+          type: string
+          example: pdf
+
+    TocHeading:
+      type: object
+      required: [id, title, level]
+      description: A heading of a table of contents, with the fields of its format, such as `page`
+      additionalProperties: true
+      properties:
+        id:
+          type: string
+          description: Names the heading in its document, for the `heading` link parameter
+          example: 0k3x9aa1h7q2mz
+        title:
+          type: string
+          description: Plain text, never HTML
+          example: Installation
+        level:
+          type: integer
+          minimum: 1
+          example: 1
+        params:
+          type: object
+          additionalProperties:
+            type: string
+          description: The parameters of a link to the heading; absent when no link can reach it
+          example: { page: "4", heading: 0k3x9aa1h7q2mz }
+
+    CachedToc:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready, stale, missing, unreadable, unavailable, none]
+        blobId:
+          type: string
+          description: For `ready` and `stale`, the blob that the headings were read from
+        headings:
+          type: array
+          items:
+            $ref: '#/components/schemas/TocHeading'
+        pendingToc:
+          $ref: '#/components/schemas/PendingToc'
+
+    ClientToc:
+      type: object
+      required: [targetBlobHash, headings, elapsedMs]
+      properties:
+        targetBlobHash:
+          type: string
+          description: The `blobId` of the bytes that the viewer read, from their digest
+        headings:
+          type: array
+          maxItems: 20000
+          description: >-
+            In document order, without ids: `title` (at most 500 characters), `level` (1 for the
+            first heading, at most one more than the heading before), and the fields of the format
+          items:
+            type: object
+            additionalProperties: true
+        properties:
+          type: object
+          additionalProperties: true
+          description: 'The properties of the format, such as `{ "reader": 2 }`'
+        isCut:
+          type: boolean
+          description: >-
+            Whether the viewer stopped reading at 20,000 headings, before another one. The ids of
+            every heading of a cut table of contents are bound to the blob.
+        elapsedMs:
+          type: number
+          minimum: 0
+          description: How long the viewer took, for the log
+
+    FileUploaded:
+      type: object
+      required: [uploaded]
+      properties:
+        uploaded:
+          type: boolean
+        blobId:
+          type: string
+          description: The blob that the upload wrote
+        message:
+          type: string
+          description: Why nothing was uploaded
+
+    NoteSaveBase:
+      type: object
+      required: [blobId, type, mime]
+      description: What a save of the content of a note is based on
+      properties:
+        blobId:
+          type: string
+        type:
+          type: string
+        mime:
+          type: string
+
+    SavedAttachmentRow:
+      type: object
+      required: [role, title, mime, content]
+      description: >-
+        An attachment that a save writes. With `attachmentId` it replaces that attachment, in a
+        save with a base only while it is at `blobId`; without it, it creates one of its title.
+      properties:
+        attachmentId:
+          type: string
+        blobId:
+          type: string
+          description: The blob that the attachment was read at
+        role:
+          type: string
+        title:
+          type: string
+        mime:
+          type: string
+        content:
+          type: string
+        position:
+          type: integer
+        encoding:
+          type: string
+          enum: [base64]
+
+    SavedAttachmentBase:
+      type: object
+      required: [attachmentId, title, blobId]
+      description: An attachment as a save left it
+      properties:
+        attachmentId:
+          type: string
+        title:
+          type: string
+        blobId:
+          type: string
+
+    SaveConflict:
+      type: object
+      required: [reason, message, blobId, type, mime, isVersioned, attachments]
+      description: >-
+        Why a save of a note or an attachment was refused: the note now has another format, after
+        a conversion, or another version than the one the save is based on
+      properties:
+        reason:
+          type: string
+          enum: [format, version]
+        message:
+          type: string
+        blobId:
+          type: string
+          description: The blob of the note now, which a save that keeps its version names
+        type:
+          type: string
+        mime:
+          type: string
+        isVersioned:
+          type: boolean
+          description: Whether the note keeps revisions
+        attachments:
+          type: array
+          description: >-
+            The attachments that the save names, by ID or by title, as the note has them now. A
+            save that keeps its version replaces them at these blobs.
+          items:
+            $ref: '#/components/schemas/SavedAttachmentBase'
+
+    BlocksVersionConflict:
+      type: object
+      required: [reason, message, hash, attachments, isVersioned]
+      description: The blocks, or an attachment that the save replaces, changed since they were read
+      properties:
+        reason:
+          type: string
+          enum: [version]
+        message:
+          type: string
+        hash:
+          type: string
+          description: The hash of the blocks now, which a save that keeps its version names
+        attachments:
+          type: array
+          description: As `attachments` of `SaveConflict`
+          items:
+            $ref: '#/components/schemas/SavedAttachmentBase'
+        isVersioned:
+          type: boolean
+          description: Whether the note keeps revisions
+
+    BlocksGoneConflict:
+      type: object
+      required: [reason, message]
+      description: >-
+        The blocks can no longer be saved apart: the note was converted (`format`), or the `block`
+        parameter no longer points at blocks that can be edited apart (`range`)
+      properties:
+        reason:
+          type: string
+          enum: [format, range]
+        message:
+          type: string
+
+    CreateNoteRequest:
+      type: object
+      required:
+        - title
+        - type
+      properties:
+        title:
+          type: string
+        content:
+          type: string
+        type:
+          $ref: '#/components/schemas/NoteType'
+        mime:
+          type: string
+        isProtected:
+          type: boolean
+        isExpanded:
+          type: boolean
+        notePosition:
+          type: integer
+        prefix:
+          type: string
+        parentNoteId:
+          type: string
+        templateNoteId:
+          type: string
+          
+    ScriptBundle:
+      type: object
+      properties:
+        noteId:
+          type: string
+        script:
+          type: string
+        html:
+          type: string
+        css:
+          type: string
+          
+    AppInfo:
+      type: object
+      properties:
+        appVersion:
+          type: string
+          example: 0.91.6
+        dbVersion:
+          type: integer
+          example: 228
+        nodeVersion:
+          type: string
+        syncVersion:
+          type: integer
+          example: 34
+        buildDate:
+          type: string
+          format: date-time
+        buildRevision:
+          type: string
+        dataDirectory:
+          type: string
+        clipperProtocolVersion:
+          type: string
+        utcDateTime:
+          type: string
+          format: date-time
+
+    EtapiToken:
+      type: object
+      properties:
+        etapiTokenId:
+          type: string
+        name:
+          type: string
+        token:
+          type: string
+        dateCreated:
+          $ref: '#/components/schemas/DateTime'
+        isDeleted:
+          type: boolean

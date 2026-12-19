@@ -1,0 +1,65 @@
+{
+  "about": {
+    "data_directory": "Adatkönyvtár:",
+    "version_label": "Verzió:",
+    "build_info": "Build: {{buildDate}}, revizió:<buildRevision />",
+    "contributors_label": "Közreműködők:",
+    "contributor_roles": {
+      "original-dev": "Eredeti fejlesztő"
+    },
+    "role_brief_history": {
+      "lead-dev": "Elian Doran 2024-ben alapította a TriliumNext projektet, amely közösségi forként jött létre, miután Zadam visszalépett a projekt fejlesztésétől. Zadam később átadta az eredeti repositoryt a TriliumNext csapatának, így a két projekt ismét egyesült.",
+      "original-dev": "2017. december 25-én Zadam kiadta a Trilium első béta verzióját (a névben egyetlen „l” szerepel). Mivel elégedetlen volt a meglévő jegyzetkezelőkkel, létrehozott egy nagy teljesítményű, saját szerveren üzemeltethető, hierarchikus tudásbázist, amely több mint 22 000 GitHub-csillagot gyűjtött össze. 2024-ben, ahogy egyre elfoglaltabbá vált, a projektet karbantartási módba helyezte."
+    },
+    "contributor_full_list": "Tekintsd meg a teljes közösséget",
+    "channel": {
+      "nightly": "Éjjeli",
+      "standalone": "Egyedülálló"
+    },
+    "github_tooltip": "Jelents hibákat, javasolj új funkciókat, vagy működj közre a fejlesztésben a GitHubon",
+    "license_tooltip": "Licenc megtekintése",
+    "donate": "Adományozz",
+    "donate_tooltip": "Adományozz, hogy támogasd ezt a projektet"
+  },
+  "toast": {
+    "critical-error": {
+      "title": "Kritikus hiba",
+      "message": "Kritikus hiba történt, amely megakadályozza a kliensalkalmazás indítását:\n\n{{message}}\n\nEzt valószínűleg egy váratlan szkripthiba okozza. Próbálja meg biztonságos módban elindítani az alkalmazást, és hárítsa el a problémát."
+    },
+    "widget-error": {
+      "title": "Nem sikerült inicializálni egy widgetet",
+      "message-custom": "A(z) \"{{id}}\" azonosítójú, \"{{title}}\" című jegyzetből származó egyéni widget inicializálása sikertelen volt a következő ok miatt:\n\n{{message}}",
+      "message-unknown": "Ismeretlen widget inicializálása sikertelen volt a következő ok miatt:\n\n{{message}}"
+    },
+    "bundle-error": {
+      "title": "Nem sikerült betölteni az egyéni szkriptet",
+      "message": "A skript nem hajtható végre a következő ok miatt:\n\n{{message}}"
+    },
+    "widget-list-error": {
+      "title": "A Widget-ek letöltése sikertelen volt"
+    },
+    "widget-render-error": {
+      "title": "Nem sikerült renderelni a React widget-et"
+    }
+  },
+  "add_link": {
+    "add_link": "Link hozzáadása",
+    "help_on_links": "Segítség a linkekhez",
+    "note": "Jegyzet",
+    "search_note": "név szerinti jegyzetkeresés",
+    "link_title": "Link cím",
+    "button_add_link": "Link hozzáadása"
+  },
+  "branch_prefix": {
+    "edit_branch_prefix": "Az elágazás előtagjának szerkesztése",
+    "help_on_tree_prefix": "Segítség a fa előtagján",
+    "prefix": "Az előtag: ",
+    "save": "Mentés"
+  },
+  "bulk_actions": {
+    "bulk_actions": "Tömeges akciók",
+    "labels": "Címkék",
+    "relations": "Kapcsolatok",
+    "notes": "Jegyzetek"
+  }
+}

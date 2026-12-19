@@ -1,0 +1,13 @@
+.note-detail-blob-stub {
+    gap: 1em;
+    padding: 2em;
+    text-align: center;
+
+    .blob-stub-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.5em;
+        margin-top: 0.5em;
+    }
+}

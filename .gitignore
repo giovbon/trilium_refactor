@@ -1,0 +1,10 @@
+Trilium/
+node_modules/
+frontend/dist/
+frontend/node_modules/
+legacy-backend/node_modules/
+.cache/
+backend/data/
+data/
+.run/
+*.log

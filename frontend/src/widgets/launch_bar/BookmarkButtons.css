@@ -1,0 +1,7 @@
+.dropdown-item.bookmark-folder-note {
+    font-weight: 600;
+}
+
+.dropdown-item.bookmark-folder-child > span > .tn-icon {
+    margin-inline-start: 20px;
+}
